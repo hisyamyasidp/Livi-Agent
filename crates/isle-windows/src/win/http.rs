@@ -5,11 +5,13 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use windows::Foundation::Uri;
-use windows::Storage::Streams::{Buffer, DataReader, InputStreamOptions};
+use windows::Storage::Streams::{Buffer, DataReader, InputStreamOptions, UnicodeEncoding};
 use windows::Web::Http::Filters::{
     HttpBaseProtocolFilter, HttpCacheReadBehavior, HttpCacheWriteBehavior, HttpCookieUsageBehavior,
 };
-use windows::Web::Http::{HttpClient, HttpCompletionOption, HttpMethod, HttpRequestMessage};
+use windows::Web::Http::{
+    HttpClient, HttpCompletionOption, HttpMethod, HttpRequestMessage, HttpStringContent,
+};
 use windows::core::{HSTRING, RuntimeType};
 use windows_future::IAsyncOperationWithProgress;
 
@@ -143,6 +145,72 @@ pub fn get(
         body,
         retry_after,
         limited,
+    })
+}
+
+/// POSTs JSON `payload` to `url` with `headers` and reads the response within `timeout`.
+pub fn post_json(
+    client: &HttpClient,
+    url: &str,
+    headers: &[(&str, &str)],
+    payload: &str,
+    timeout: Duration,
+) -> Result<Reply, ()> {
+    let deadline = Instant::now() + timeout;
+    let uri = Uri::CreateUri(&HSTRING::from(url)).map_err(|_| ())?;
+    let method = HttpMethod::Post().map_err(|_| ())?;
+    let request = HttpRequestMessage::Create(&method, &uri).map_err(|_| ())?;
+    let list = request.Headers().map_err(|_| ())?;
+    for (name, value) in headers {
+        let _ = list.TryAppendWithoutValidation(&HSTRING::from(*name), &HSTRING::from(*value));
+    }
+    let content = HttpStringContent::CreateFromStringWithEncoding(
+        &HSTRING::from(payload),
+        UnicodeEncoding::Utf8,
+    )
+    .map_err(|_| ())?;
+    if let Ok(ct) = windows::Web::Http::Headers::HttpMediaTypeHeaderValue::Create(&HSTRING::from(
+        "application/json",
+    )) && let Ok(ch) = content.Headers()
+    {
+        let _ = ch.SetContentType(&ct);
+    }
+    request.SetContent(&content).map_err(|_| ())?;
+    let sending = client
+        .SendRequestWithOptionAsync(&request, HttpCompletionOption::ResponseHeadersRead)
+        .map_err(|_| ())?;
+    let response = wait(&sending, deadline)?;
+    let status = response.StatusCode().map_err(|_| ())?.0 as u16;
+    let body_content = response.Content().map_err(|_| ())?;
+    let stream = wait(&body_content.ReadAsInputStreamAsync().map_err(|_| ())?, deadline)?;
+    let buffer = Buffer::Create(PIECE).map_err(|_| ())?;
+    let mut bytes = Vec::new();
+    loop {
+        let read = wait(
+            &stream
+                .ReadAsync(&buffer, PIECE, InputStreamOptions::Partial)
+                .map_err(|_| ())?,
+            deadline,
+        )?;
+        let count = read.Length().map_err(|_| ())? as usize;
+        if count == 0 {
+            break;
+        }
+        let at = bytes.len();
+        if fetch::refused(None, (at + count) as u64, MOST_BODY) {
+            return Err(());
+        }
+        bytes.resize(at + count, 0);
+        DataReader::FromBuffer(&read)
+            .and_then(|reader| reader.ReadBytes(&mut bytes[at..]))
+            .map_err(|_| ())?;
+    }
+    let body = String::from_utf8_lossy(&bytes).into_owned();
+    Ok(Reply {
+        status,
+        body,
+        retry_after: None,
+        limited: None,
     })
 }
 

@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "isle"
+name = "livi"
 path = "src/main.rs"
 
 [dependencies]
@@ -44,8 +44,10 @@ windows = { version = "0.101", features = [
     "Graphics",
     "Graphics_DirectX",
     "Graphics_Effects",
+    "Graphics_Imaging",
     "Management_Deployment",
     "Media_Control",
+    "Media_Ocr",
     # This PC's addresses, for the assistant's look at the network.
     "Networking",
     "Networking_Connectivity",
@@ -82,11 +84,13 @@ windows = { version = "0.101", features = [
     "Win32_Graphics_Imaging",
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
+    "Win32_Media_MediaFoundation",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     # Joining a Wi-Fi network this PC knows (the assistant).
     "Win32_NetworkManagement_WiFi",
     "Win32_Networking_WinSock",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Security_Cryptography",
     # The update's setup checked as Windows checks a program's signature (WinVerifyTrust, and who signed it).

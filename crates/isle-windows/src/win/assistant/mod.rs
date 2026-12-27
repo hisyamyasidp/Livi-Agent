@@ -7,8 +7,12 @@ mod agy;
 mod claude;
 mod codex;
 mod context;
+pub mod desk;
 mod engine;
+pub mod live;
 pub(super) mod models;
+pub mod planner;
+pub mod qwen;
 
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -179,6 +183,10 @@ pub struct Service {
     asked: String,
     /// A request asked before the AIs were looked for: asked once they are (`LOOKED`).
     waiting: Option<String>,
+    /// Active Gemini Live session (Mic or 1 FPS Video) and its event queue.
+    live: Option<live::Session>,
+    live_events: Arc<Mutex<Vec<live::Event>>>,
+    live_model_buf: String,
 }
 
 impl Service {
@@ -218,6 +226,9 @@ impl Service {
             sent: None,
             asked: String::new(),
             waiting: None,
+            live: None,
+            live_events: Arc::default(),
+            live_model_buf: String::new(),
         }
     }
 
@@ -544,7 +555,7 @@ pub const ASSISTANT_ALERT: &str = "assistant";
 impl App {
     /// Opens the assistant ready to type to, the conversation above it when there is one (`_openVoice` with the mouse).
     pub(super) fn assistant_usable(&self) -> bool {
-        self.settings.voice_assistant && !ai::installed_here().is_empty()
+        self.settings.voice_assistant
     }
 
     /// The closed island's sign that the assistant works: while a request is at work and its view is not open.
@@ -667,6 +678,7 @@ impl App {
 
     /// Closes the assistant; what it works on carries on, and its AI stays up a while.
     pub(super) fn assistant_close(&mut self) {
+        self.stop_live();
         unsafe {
             let _ = KillTimer(Some(self.island.hwnd), CLOSE_TIMER);
             let _ = KillTimer(Some(self.island.hwnd), TYPE_TIMER);
@@ -725,6 +737,9 @@ impl App {
         let ideas = crate::voice::IDEAS;
         match ask {
             // The face too: on Windows a request is typed.
+            Ask::Face if self.island.state != State::Voice => {
+                self.assistant_open();
+            }
             Ask::Type | Ask::Field | Ask::Face => {
                 if !self.island.voice.typing() {
                     self.island.voice.start_typing("");
@@ -821,6 +836,177 @@ impl App {
                 self.refit();
             }
             Ask::Close => self.assistant_close(),
+            Ask::ModeText => {
+                self.stop_live();
+                self.island.voice.mode = live::Mode::Text;
+                self.island.voice.live_active = false;
+                self.island.voice.live_status = "Qwen \u{2022} qwen/qwen3.8-27b".into();
+                if !self.island.voice.typing() {
+                    self.island.voice.start_typing("");
+                }
+                self.take_keys();
+                self.refit();
+            }
+            Ask::ModeMic => {
+                let already = self.island.voice.mode == live::Mode::Mic && self.island.voice.live_active;
+                if already {
+                    self.stop_live();
+                    self.island.voice.mode = live::Mode::Text;
+                    self.island.voice.live_active = false;
+                } else {
+                    self.start_live(live::Mode::Mic);
+                }
+                self.refit();
+            }
+            Ask::ModeVideo => {
+                let already = self.island.voice.mode == live::Mode::Video && self.island.voice.live_active;
+                if already {
+                    self.stop_live();
+                    self.island.voice.mode = live::Mode::Text;
+                    self.island.voice.live_active = false;
+                } else {
+                    self.start_live(live::Mode::Video);
+                }
+                self.refit();
+            }
+            Ask::ModeDesk => {
+                let already = self.island.voice.mode == live::Mode::Desk && self.island.voice.live_active;
+                if already {
+                    self.stop_live();
+                    self.island.voice.mode = live::Mode::Text;
+                    self.island.voice.live_active = false;
+                } else {
+                    self.start_live(live::Mode::Desk);
+                }
+                self.refit();
+            }
+            Ask::SwitchCamera => {
+                if let Some(ref session) = self.assistant.live {
+                    session.cycle_camera();
+                }
+            }
+            Ask::ToggleAutoLoop => {
+                self.island.voice.auto_loop = !self.island.voice.auto_loop;
+                if let Some(ref session) = self.assistant.live {
+                    session.set_auto_loop(self.island.voice.auto_loop);
+                }
+                self.update_desk_status();
+                self.refit();
+            }
+            Ask::ToggleCrop => {
+                if self.island.voice.crop_active {
+                    desk::set_crop(None);
+                    self.island.voice.crop_active = false;
+                } else if let Some(rect) = desk::pick_crop_region() {
+                    desk::set_crop(Some(rect));
+                    self.island.voice.crop_active = true;
+                }
+                self.update_desk_status();
+                self.refit();
+            }
+        }
+    }
+
+    fn update_desk_status(&mut self) {
+        let mut tags = vec!["Desk"];
+        if self.island.voice.crop_active {
+            tags.push("Crop");
+        }
+        if self.island.voice.auto_loop {
+            tags.push("Auto-Loop");
+        }
+        self.island.voice.live_status = format!("Connected \u{2022} gemini-4-live ({})", tags.join(" \u{2022} "));
+    }
+
+    fn stop_live(&mut self) {
+        if let Some(session) = self.assistant.live.take() {
+            session.stop();
+        }
+        desk::set_crop(None);
+        self.island.voice.crop_active = false;
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{
+                SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+            };
+            let _ = SetWindowDisplayAffinity(
+                self.island.hwnd,
+                if self.settings.hide_from_capture {
+                    WDA_EXCLUDEFROMCAPTURE
+                } else {
+                    WDA_NONE
+                },
+            );
+        }
+        self.assistant.live_model_buf.clear();
+        self.island.voice.live_active = false;
+        self.island.voice.live_status.clear();
+    }
+
+    fn start_live(&mut self, mode: live::Mode) {
+        self.stop_live();
+        self.island.voice.mode = mode;
+        let history: Vec<qwen::Turn> = self
+            .assistant
+            .chat
+            .items
+            .iter()
+            .map(|item| qwen::Turn {
+                is_user: item.role == Role::User,
+                text: item.text.clone(),
+            })
+            .collect();
+        if mode == live::Mode::Desk {
+            unsafe {
+                use windows::Win32::UI::WindowsAndMessaging::{
+                    SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE,
+                };
+                let _ = SetWindowDisplayAffinity(self.island.hwnd, WDA_EXCLUDEFROMCAPTURE);
+            }
+        }
+        match live::Session::start(
+            self.island.hwnd,
+            MESSAGE,
+            history,
+            mode,
+            self.assistant.live_events.clone(),
+            self.island.voice.live_levels.clone(),
+            self.island.voice.live_frame.clone(),
+            self.island.voice.auto_loop,
+        ) {
+            Ok(session) => {
+                self.assistant.live = Some(session);
+                self.island.voice.live_active = true;
+                self.island.voice.live_status = match mode {
+                    live::Mode::Desk => "Connecting \u{2022} gemini-4-live (Desk)\u{2026}".into(),
+                    live::Mode::Video => "Connecting \u{2022} gemini-4-live\u{2026}".into(),
+                    _ => "Connecting \u{2022} gemini-2.5-flash\u{2026}".into(),
+                };
+                self.follow_ticks();
+                let report = Report {
+                    phase: Phase::Thinking,
+                    activity: match mode {
+                        live::Mode::Desk => "Connecting Gemini 4 Live (Desk)\u{2026}".into(),
+                        live::Mode::Video => "Connecting Gemini 4 Live (1 FPS Video)\u{2026}".into(),
+                        _ => "Connecting Gemini Live (Mic)\u{2026}".into(),
+                    },
+                    turn: self.assistant.handled,
+                    ..Report::default()
+                };
+                self.assistant.set_report(report.clone());
+                self.island.voice.set_report(report);
+            }
+            Err(err) => {
+                self.island.voice.live_active = false;
+                let report = Report {
+                    phase: Phase::Error,
+                    error: err,
+                    hint: "Open Settings \u{2192} Assistant to set Gemini API Key.".into(),
+                    turn: self.assistant.handled,
+                    ..Report::default()
+                };
+                self.assistant.set_report(report.clone());
+                self.island.voice.set_report(report);
+            }
         }
     }
 
@@ -920,13 +1106,55 @@ impl App {
             .set_history(self.assistant.chat.items.clone());
         self.island.voice.set_report(report);
         self.refit();
-        // The AIs looked for anew for each request, off this thread, and asked once they are (`LOOKED`): one installed
-        // or signed in to since the last look is there to answer at once, as on GNOME.
-        ai::lookup::stale();
-        match ai::lookup::looked() {
-            Some(found) => self.ask_with(text, &found),
-            None => self.assistant.waiting = Some(text),
-        }
+        // Text mode uses Qwen with the shared conversation history (so Qwen sees prior Voice/Video turns too).
+        let history: Vec<qwen::Turn> = self
+            .assistant
+            .chat
+            .items
+            .iter()
+            .take(self.assistant.chat.items.len().saturating_sub(1))
+            .map(|item| qwen::Turn {
+                is_user: item.role == Role::User,
+                text: item.text.clone(),
+            })
+            .collect();
+        let shared = self.assistant.shared.clone();
+        let hwnd_raw = self.island.hwnd.0 as isize;
+        let turn = self.assistant.handled + 1;
+        std::thread::spawn(move || {
+            let reply = qwen::ask(&history, &text);
+            if let Ok(mut guard) = shared.lock() {
+                match reply {
+                    Ok(answer) => {
+                        guard.report = Report {
+                            phase: Phase::Reply,
+                            heard: text,
+                            reply: answer,
+                            turn,
+                            ..Report::default()
+                        };
+                    }
+                    Err(err) => {
+                        guard.report = Report {
+                            phase: Phase::Error,
+                            heard: text,
+                            error: err,
+                            hint: "Periksa GROQ_API_KEY di .env dan koneksi internet.".into(),
+                            turn,
+                            ..Report::default()
+                        };
+                    }
+                }
+            }
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(hwnd_raw as *mut std::ffi::c_void)),
+                    MESSAGE,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        });
     }
 
     /// Asks `text`, already in the conversation, of the AI picked from those `found`.
@@ -1038,6 +1266,110 @@ impl App {
     /// Its MESSAGE came: the worker has work for the island's thread (`what`: ACT, OFFER), or a new report: shown,
     /// an answer kept in the conversation, the view closing on its own time.
     pub(super) fn assistant_message(&mut self, what: usize) {
+        if what == 10 {
+            let events: Vec<live::Event> = self
+                .assistant
+                .live_events
+                .lock()
+                .map(|mut q| std::mem::take(&mut *q))
+                .unwrap_or_default();
+            for ev in events {
+                match ev {
+                    live::Event::Connected => {
+                        let report = Report {
+                            phase: Phase::Listening,
+                            activity: "Live connected".into(),
+                            turn: self.assistant.handled,
+                            ..Report::default()
+                        };
+                        self.assistant.set_report(report.clone());
+                        self.island.voice.set_report(report);
+                    }
+                    live::Event::Status(s) => {
+                        self.island.voice.live_status = s.clone();
+                        let report = Report {
+                            phase: Phase::Listening,
+                            activity: s,
+                            turn: self.assistant.handled,
+                            ..Report::default()
+                        };
+                        self.assistant.set_report(report.clone());
+                        self.island.voice.set_report(report);
+                    }
+                    live::Event::UserTranscript(text) => {
+                        let now = super::island::now_ms();
+                        let (_, today) = now_and_today();
+                        if self.assistant.chat.items.is_empty() {
+                            self.assistant.chat.day = today;
+                        }
+                        self.assistant.chat.push(Item {
+                            role: Role::User,
+                            text,
+                            spoken: true,
+                            command: String::new(),
+                            status: String::new(),
+                            at: now,
+                        });
+                        self.assistant.save();
+                        self.island.voice.set_history(self.assistant.chat.items.clone());
+                    }
+                    live::Event::ModelTranscript(text) => {
+                        self.assistant.live_model_buf = text.clone();
+                        let report = Report {
+                            phase: Phase::Thinking,
+                            draft: text,
+                            turn: self.assistant.handled,
+                            ..Report::default()
+                        };
+                        self.assistant.set_report(report.clone());
+                        self.island.voice.set_report(report);
+                    }
+                    live::Event::TurnDone => {
+                        let reply = std::mem::take(&mut self.assistant.live_model_buf);
+                        if !reply.trim().is_empty() {
+                            let now = super::island::now_ms();
+                            self.assistant.chat.push(Item {
+                                role: Role::Assistant,
+                                text: reply.clone(),
+                                spoken: true,
+                                command: String::new(),
+                                status: String::new(),
+                                at: now,
+                            });
+                            self.assistant.save();
+                            self.island.voice.set_history(self.assistant.chat.items.clone());
+                            let report = Report {
+                                phase: Phase::Reply,
+                                reply,
+                                turn: self.assistant.handled,
+                                ..Report::default()
+                            };
+                            self.assistant.set_report(report.clone());
+                            self.island.voice.set_report(report);
+                        }
+                    }
+                    live::Event::Error(err) => {
+                        self.stop_live();
+                        let report = Report {
+                            phase: Phase::Error,
+                            error: err,
+                            hint: "Check Gemini API Key and internet connection.".into(),
+                            turn: self.assistant.handled,
+                            ..Report::default()
+                        };
+                        self.assistant.set_report(report.clone());
+                        self.island.voice.set_report(report);
+                    }
+                    live::Event::Closed => {
+                        self.assistant.live = None;
+                        self.island.voice.live_active = false;
+                        self.island.voice.live_status.clear();
+                    }
+                }
+            }
+            self.refit();
+            return;
+        }
         if what == LOOKED {
             if let Some(text) = self.assistant.waiting.take() {
                 self.ask_with(text, &ai::lookup::last_looked());
@@ -1262,7 +1594,7 @@ impl App {
             self.give_keys(false);
             self.island.voice.changed();
         }
-        if self.island.state == State::Voice {
+        if self.island.state == State::Voice && !self.island.voice.live_active {
             self.assistant_close();
         }
     }

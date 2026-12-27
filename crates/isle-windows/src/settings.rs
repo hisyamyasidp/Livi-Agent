@@ -267,6 +267,19 @@ pub struct Settings {
     pub bot_shape: String,
     pub bot_color: String,
     pub bot_glow: String,
+    /// Gemini Live API & Qwen (text) settings for the Livi-style AI Assistant.
+    #[serde(default)]
+    pub gemini_api_key: String,
+    #[serde(default = "default_gemini_live_model")]
+    pub gemini_live_model: String,
+    #[serde(default = "default_gemini_voice")]
+    pub gemini_voice: String,
+    #[serde(default)]
+    pub qwen_api_key: String,
+    #[serde(default = "default_qwen_model")]
+    pub qwen_model: String,
+    #[serde(default)]
+    pub ai_system_instruction: String,
     /// What another Isle saved that this one doesn't know (a newer one's settings, an older one's AIs Isle on
     /// Windows no longer asks): kept, and written back as it was.
     #[serde(flatten)]
@@ -282,6 +295,18 @@ pub fn motion(ms: u32) -> u32 {
 
 /// The assistant's shortcut at first: GNOME's Super+I, with Alt, as Windows keeps Win+I for its own Settings.
 pub const VOICE_SHORTCUT: &str = "Win+Alt+I";
+
+fn default_gemini_live_model() -> String {
+    "gemini-4-live".into()
+}
+
+fn default_gemini_voice() -> String {
+    "Zephyr".into()
+}
+
+fn default_qwen_model() -> String {
+    "qwen-plus".into()
+}
 
 /// `level` as the top bar's slider keeps it: 0 to 100, in steps of 5 (prefs.js's `topBarRow`).
 pub fn top_bar(level: u8) -> u8 {
@@ -386,6 +411,12 @@ impl Default for Settings {
             bot_shape: "circle".into(),
             bot_color: "cloud".into(),
             bot_glow: "match".into(),
+            gemini_api_key: String::new(),
+            gemini_live_model: default_gemini_live_model(),
+            gemini_voice: default_gemini_voice(),
+            qwen_api_key: String::new(),
+            qwen_model: default_qwen_model(),
+            ai_system_instruction: String::new(),
             newer: serde_json::Map::new(),
         }
     }

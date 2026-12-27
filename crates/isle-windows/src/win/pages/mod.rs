@@ -190,6 +190,8 @@ pub enum Action {
     Tab(Kind),
     /// The header's gear: Settings.
     Settings,
+    /// The header's close button: quit Isle.
+    Quit,
     Capture,
     /// The alert on show: the page it is about.
     OpenAlert,

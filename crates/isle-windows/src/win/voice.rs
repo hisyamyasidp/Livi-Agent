@@ -64,6 +64,14 @@ pub enum Ask {
     /// A command on offer (its alert's buttons): run it, or not.
     Run,
     Deny,
+    /// Icon-only mode switches: Text (Qwen), Mic only (Gemini Live), Video 1 FPS (Gemini Live).
+    ModeText,
+    ModeMic,
+    ModeVideo,
+    ModeDesk,
+    ToggleAutoLoop,
+    ToggleCrop,
+    SwitchCamera,
 }
 
 /// Without the pointer moving for this long (s), the eyes wander on their own (POINTER_REST_S).
@@ -214,6 +222,13 @@ pub struct VoiceView {
     rise: Option<(usize, Instant)>,
     chat_at: Option<Instant>,
     text_at: Option<Instant>,
+    pub mode: super::assistant::live::Mode,
+    pub live_active: bool,
+    pub auto_loop: bool,
+    pub crop_active: bool,
+    pub live_levels: std::sync::Arc<super::assistant::live::LiveLevels>,
+    pub live_frame: super::assistant::live::LiveFrame,
+    pub live_status: String,
 }
 
 impl VoiceView {
@@ -259,6 +274,13 @@ impl VoiceView {
             rise: None,
             chat_at: None,
             text_at: None,
+            mode: super::assistant::live::Mode::Text,
+            live_active: false,
+            auto_loop: false,
+            crop_active: false,
+            live_levels: std::sync::Arc::default(),
+            live_frame: std::sync::Arc::default(),
+            live_status: String::new(),
         }
     }
 
@@ -517,7 +539,7 @@ impl VoiceView {
     /// The height it wants below the island's top inset, in CSS pixels (`fit`).
     pub fn height(&self, graphics: &Graphics, scale: f64, glass: bool) -> f64 {
         let laid = self.lay_out(graphics, scale, glass);
-        (laid.row + laid.chat) / scale
+        (laid.row + laid.row_top) / scale
     }
 
     fn format(&self, graphics: &Graphics, size: f64, weight: f32) -> Option<Format> {
@@ -789,7 +811,16 @@ impl VoiceView {
             let natural = px(10.0 + CHAT_BUTTON + 8.0) + laid.chat_list;
             laid.chat = natural.min(room).ceil();
         }
-        laid.row_top = laid.chat;
+        let live_strip = if self.live_active || !self.live_status.is_empty() {
+            if self.mode == super::assistant::live::Mode::Video && self.live_active {
+                px(86.0)
+            } else {
+                px(26.0)
+            }
+        } else {
+            0.0
+        };
+        laid.row_top = laid.chat + live_strip;
         *self.laid.borrow_mut() = laid;
         self.laid.borrow()
     }
@@ -908,6 +939,31 @@ impl VoiceView {
         );
     }
 
+    /// Ambient moving glow for the main menu (`State::Open`): uses `music_rgb` when music is playing,
+    /// otherwise the default AI tab glow palette.
+    pub fn draw_open_light(&self, cx: &Cx, shape: &Outline, music_rgb: Option<[f64; 3]>) {
+        let colors = match music_rgb {
+            Some([r, g, b]) => [
+                [r, g, b],
+                [(r * 1.18).min(1.0), (g * 1.18).min(1.0), (b * 1.18).min(1.0)],
+                [r * 0.72, g * 0.72, b * 0.72],
+            ],
+            None => self.glow(),
+        };
+        draw_glow(cx, shape, cx.alpha * 0.85, colors, (self.flow, 0.25, 0.0, 0.0));
+    }
+
+    pub fn tick_ambient(&mut self) {
+        let t = epoch_s();
+        let dt = if self.last_tick > 0.0 {
+            (t - self.last_tick).clamp(0.0, 0.1)
+        } else {
+            0.016
+        };
+        self.last_tick = t;
+        self.flow += dt * 0.9;
+    }
+
     /// Draws the view in the island's `body` (its outline's box below its top inset).
     pub fn draw(&self, cx: &Cx, outline: &Outline, inset: f64) {
         let scale = cx.scale;
@@ -932,6 +988,214 @@ impl VoiceView {
         let face = Rect::new(left + px(ROW_SIDE), lead_y, px(FACE_SIZE), px(FACE_SIZE));
         cx.pressed(face, face.w, || super::bot::draw(cx, face, &self.bot));
         cx.target(face, Action::Assistant(Ask::Face));
+        // Live strip above the input row: status + 1 unified equalizer + optional camera preview (never overlaps text box).
+        if self.live_active || !self.live_status.is_empty() {
+            let strip_top = top + laid.chat + px(6.0);
+            let mut right_edge = right - px(ROW_SIDE);
+            let video_on = self.mode == super::assistant::live::Mode::Video && self.live_active;
+            if video_on {
+                let frame_data = self.live_frame.lock().ok().and_then(|g| g.clone());
+                let cam_h = px(72.0);
+                let cam_w = match frame_data {
+                    Some((fw, fh, _)) if fw > 0 && fh > 0 => {
+                        (cam_h * (f64::from(fw) / f64::from(fh))).clamp(px(72.0), px(140.0))
+                    }
+                    _ => px(96.0),
+                };
+                let cam_rect = Rect::new(right_edge - cam_w, strip_top, cam_w, cam_h);
+                right_edge = cam_rect.x - px(12.0);
+                cx.pill(cam_rect, px(8.0), cx.white(0.08));
+                if let Some((fw, fh, ref bgra)) = frame_data
+                    && fw > 0
+                    && fh > 0
+                {
+                    use windows::Win32::Graphics::Direct2D::Common::{
+                        D2D1_ALPHA_MODE_IGNORE, D2D1_PIXEL_FORMAT,
+                    };
+                    use windows::Win32::Graphics::Direct2D::{
+                        D2D1_BITMAP_PROPERTIES1, D2D1_INTERPOLATION_MODE_LINEAR,
+                    };
+                    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+                    let props = D2D1_BITMAP_PROPERTIES1 {
+                        pixelFormat: D2D1_PIXEL_FORMAT {
+                            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                            alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                        },
+                        dpiX: 96.0,
+                        dpiY: 96.0,
+                        ..Default::default()
+                    };
+                    let size = windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U {
+                        width: fw,
+                        height: fh,
+                    };
+                    if let Ok(bmp) = unsafe {
+                        cx.context
+                            .CreateBitmap(size, Some(bgra.as_ptr() as *const _), fw * 4, &props)
+                    } {
+                        let dest = D2D_RECT_F {
+                            left: cam_rect.x as f32,
+                            top: cam_rect.y as f32,
+                            right: cam_rect.right() as f32,
+                            bottom: cam_rect.bottom() as f32,
+                        };
+                        unsafe {
+                            let mut prev = Matrix3x2::identity();
+                            cx.context.GetTransform(&mut prev);
+                            let flip_x = Matrix3x2 {
+                                m11: -1.0,
+                                m12: 0.0,
+                                m21: 0.0,
+                                m22: 1.0,
+                                m31: (cam_rect.x + cam_rect.right()) as f32,
+                                m32: 0.0,
+                            };
+                            cx.context.SetTransform(&(flip_x * prev));
+                            cx.context.DrawBitmap(
+                                &bmp,
+                                Some(&dest),
+                                cx.alpha as f32,
+                                D2D1_INTERPOLATION_MODE_LINEAR,
+                                None,
+                                None,
+                            );
+                            cx.context.SetTransform(&prev);
+                        }
+                    }
+                }
+                // Small camera-switch icon button at the top-right corner of the preview.
+                let sw_size = px(20.0);
+                let sw_rect = Rect::new(
+                    cam_rect.right() - sw_size - px(4.0),
+                    cam_rect.y + px(4.0),
+                    sw_size,
+                    sw_size,
+                );
+                let sw_lit = cx.hover(sw_rect, Duration::from_millis(150));
+                cx.pill(sw_rect, sw_size / 2.0, cx.rgba([0.0, 0.0, 0.0], 0.55 + 0.25 * sw_lit));
+                let sw_icon = px(11.0);
+                cx.icons.draw_colored(
+                    cx.context,
+                    "isle-reset",
+                    sw_rect.x + (sw_size - sw_icon) / 2.0,
+                    sw_rect.y + (sw_size - sw_icon) / 2.0,
+                    sw_icon,
+                    cx.alpha,
+                    [1.0; 3],
+                );
+                cx.target(sw_rect, Action::Assistant(Ask::SwitchCamera));
+            }
+
+            // 1 unified equalizer for both voice-in (mic) and voice-out (AI).
+            let ai_lvl = f64::from(self.live_levels.ai());
+            let mic_lvl = f64::from(self.live_levels.mic());
+            let (lvl, rgb, icon) = if ai_lvl > 0.02 {
+                (ai_lvl, [1.0, 0.88, 0.55], "isle-sparkle-symbolic")
+            } else {
+                (mic_lvl, [0.45, 0.95, 0.75], "isle-mic-symbolic")
+            };
+            let bars = 7usize;
+            let bw = px(2.5);
+            let bgap = px(2.0);
+            let eq_w = bars as f64 * bw + (bars - 1) as f64 * bgap;
+            let max_h = px(14.0);
+            let min_h = px(3.0);
+            let eq_y = strip_top + px(2.0);
+            right_edge -= eq_w;
+            let t = self.last_tick;
+            let weights = [0.45, 0.70, 0.90, 1.0, 0.90, 0.70, 0.45];
+            for (i, w) in weights.iter().enumerate() {
+                let wave = 0.5 + 0.5 * (t * 14.0 + i as f64 * 1.1).sin();
+                let amp = (lvl * w * (0.45 + 0.55 * wave)).clamp(0.0, 1.0);
+                let h = min_h + (max_h - min_h) * amp;
+                let bx = right_edge + i as f64 * (bw + bgap);
+                let by = eq_y + (max_h - h) / 2.0;
+                cx.pill(
+                    Rect::new(bx, by, bw, h),
+                    bw / 2.0,
+                    cx.rgba(rgb, if amp > 0.04 { 0.95 } else { 0.35 }),
+                );
+            }
+            right_edge -= px(5.0) + px(12.0);
+            cx.icons.draw_colored(
+                cx.context,
+                icon,
+                right_edge,
+                eq_y + px(1.0),
+                px(12.0),
+                cx.alpha * 0.85,
+                rgb,
+            );
+            right_edge -= px(10.0);
+
+            if self.mode == super::assistant::live::Mode::Desk && self.live_active {
+                let loop_size = px(20.0);
+                right_edge -= loop_size;
+                let loop_rect = Rect::new(right_edge, eq_y - px(2.0), loop_size, loop_size);
+                let l_lit = cx.hover(loop_rect, Duration::from_millis(150));
+                let l_bg = if self.auto_loop {
+                    cx.white(0.92)
+                } else {
+                    cx.white(0.14 + 0.10 * l_lit)
+                };
+                cx.pill(loop_rect, loop_size / 2.0, l_bg);
+                let l_icon = px(10.0);
+                let fg = if self.auto_loop { [0.0; 3] } else { [1.0; 3] };
+                let icon_name = if self.auto_loop {
+                    "isle-pause-symbolic"
+                } else {
+                    "isle-play-symbolic"
+                };
+                cx.icons.draw_colored(
+                    cx.context,
+                    icon_name,
+                    loop_rect.x + (loop_size - l_icon) / 2.0,
+                    loop_rect.y + (loop_size - l_icon) / 2.0,
+                    l_icon,
+                    cx.alpha,
+                    fg,
+                );
+                cx.target(loop_rect, Action::Assistant(Ask::ToggleAutoLoop));
+                right_edge -= px(6.0);
+
+                // Region Crop toggle button (drag box on screen so AI only reads inside the crop).
+                right_edge -= loop_size;
+                let crop_rect = Rect::new(right_edge, eq_y - px(2.0), loop_size, loop_size);
+                let c_lit = cx.hover(crop_rect, Duration::from_millis(150));
+                let c_bg = if self.crop_active {
+                    cx.white(0.92)
+                } else {
+                    cx.white(0.14 + 0.10 * c_lit)
+                };
+                cx.pill(crop_rect, loop_size / 2.0, c_bg);
+                let c_fg = if self.crop_active { [0.0; 3] } else { [1.0; 3] };
+                cx.icons.draw_colored(
+                    cx.context,
+                    "isle-capture",
+                    crop_rect.x + (loop_size - l_icon) / 2.0,
+                    crop_rect.y + (loop_size - l_icon) / 2.0,
+                    l_icon,
+                    cx.alpha,
+                    c_fg,
+                );
+                cx.target(crop_rect, Action::Assistant(Ask::ToggleCrop));
+                right_edge -= px(8.0);
+            }
+
+            if !self.live_status.is_empty()
+                && let Some(st) = self.para(
+                    cx.graphics,
+                    scale,
+                    SMALL,
+                    &self.live_status,
+                    (right_edge - (left + px(ROW_SIDE))).max(80.0),
+                    true,
+                    None,
+                )
+            {
+                draw_para(cx.context, &st, left + px(ROW_SIDE), eq_y, cx.white(0.82));
+            }
+        }
         // Over an answer, under the pointer, a × on the face's corner puts it away.
         if self.pointer_on && matches!(self.phase, Phase::Reply | Phase::Error) && !self.chat_open {
             let size = px(CLOSE_ICON + 2.0 * 5.0);
@@ -1293,7 +1557,51 @@ impl VoiceView {
         if words {
             cx.target(button, Action::Assistant(Ask::Send));
         }
-        let room = button.x - px(4.0) - (field.x + px(ENTRY_PADDING.1));
+        // Four icon-only mode buttons to the left of Send: Text (Qwen), Mic, Video 1 FPS, Desk (Gemini 4 Live).
+        use super::assistant::live::Mode;
+        let modes = [
+            (Mode::Text, "isle-text", Ask::ModeText, self.mode == Mode::Text),
+            (
+                Mode::Mic,
+                "isle-mic-symbolic",
+                Ask::ModeMic,
+                self.mode == Mode::Mic && self.live_active,
+            ),
+            (
+                Mode::Video,
+                "isle-video-symbolic",
+                Ask::ModeVideo,
+                self.mode == Mode::Video && self.live_active,
+            ),
+            (
+                Mode::Desk,
+                "isle-display-symbolic",
+                Ask::ModeDesk,
+                self.mode == Mode::Desk && self.live_active,
+            ),
+        ];
+        let mode_gap = px(4.0);
+        let mut mode_right = button.x - mode_gap;
+        for (_, icon, ask, active) in modes.into_iter().rev() {
+            let mrect = Rect::new(mode_right - send, button.y, send, send);
+            let munder = cx.hover(mrect, Duration::from_millis(150));
+            let bg = if active {
+                cx.white(0.92)
+            } else {
+                cx.white((if cx.glass { 0.14 } else { 0.10 }) + 0.10 * munder)
+            };
+            cx.pill(mrect, send / 2.0, bg);
+            let (mx, my) = mrect.middle();
+            let fg = if active { [0.0; 3] } else { [1.0; 3] };
+            let alpha = cx.alpha * if active { 1.0 } else { 0.65 + 0.35 * munder };
+            cx.pressed(mrect, s, || {
+                cx.icons
+                    .draw_colored(cx.context, icon, mx - s / 2.0, my - s / 2.0, s, alpha, fg);
+            });
+            cx.target(mrect, Action::Assistant(ask));
+            mode_right = mrect.x - mode_gap;
+        }
+        let room = mode_right - px(4.0) - (field.x + px(ENTRY_PADDING.1));
         let text_x = field.x + px(ENTRY_PADDING.1);
         let Some(text) = self.para(
             cx.graphics,

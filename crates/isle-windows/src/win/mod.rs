@@ -1973,6 +1973,13 @@ impl App {
             }
             Action::Music(ask) => self.music_ask(ask),
             Action::Settings => self.open_settings(),
+            Action::Quit => {
+                self.close_settings();
+                self.flush();
+                unsafe {
+                    let _ = DestroyWindow(self.island.hwnd);
+                }
+            }
             Action::Capture => {
                 self.escape_pressed();
                 let wait = crate::motion::paced(crate::motion::CAPTURE_WAIT).as_millis() as u32;
@@ -2878,6 +2885,15 @@ impl App {
             WM_SYSKEYDOWN if window.recording.is_none() => (None, None),
             // Alt and a letter: no menu here to find it in (no beep).
             WM_SYSCHAR if wparam.0 != usize::from(b' ') => (done, None),
+            WM_CHAR => {
+                if let Some(ch) = char::from_u32(wparam.0 as u32)
+                    && window.char_input(ch)
+                {
+                    (done, None)
+                } else {
+                    (None, None)
+                }
+            }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
                 match window.key(

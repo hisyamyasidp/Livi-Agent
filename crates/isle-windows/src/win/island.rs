@@ -1305,26 +1305,34 @@ impl Island {
             return None;
         }
         match self.state {
-            State::Open => match self.page {
-                Kind::Music if self.music.ticks() => self.music.next_tick(Instant::now()),
-                // The Music card's seekbar and the Timer card's ring, whichever comes first.
-                Kind::Home => [
-                    self.music
-                        .ticks()
-                        .then(|| self.music.next_tick(Instant::now()))
-                        .flatten(),
-                    self.timer.ticks().then(|| self.next_second()),
-                ]
-                .into_iter()
-                .flatten()
-                .min(),
-                Kind::Timer if self.timer.ticks() => Some(self.next_second()),
-                // "resets in 12m": a minute at a time.
-                Kind::Usage if self.usage.ticks() => Some(Duration::from_secs(60)),
-                Kind::Call => self.call.next_tick(),
-                Kind::Music | Kind::Timer => None,
-                kind => self.page_ticks(kind).then_some(Duration::from_secs(1)),
-            },
+            State::Open => {
+                let page = match self.page {
+                    Kind::Music if self.music.ticks() => self.music.next_tick(Instant::now()),
+                    // The Music card's seekbar and the Timer card's ring, whichever comes first.
+                    Kind::Home => [
+                        self.music
+                            .ticks()
+                            .then(|| self.music.next_tick(Instant::now()))
+                            .flatten(),
+                        self.timer.ticks().then(|| self.next_second()),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .min(),
+                    Kind::Timer if self.timer.ticks() => Some(self.next_second()),
+                    // "resets in 12m": a minute at a time.
+                    Kind::Usage if self.usage.ticks() => Some(Duration::from_secs(60)),
+                    Kind::Call => self.call.next_tick(),
+                    Kind::Music | Kind::Timer => None,
+                    kind => self.page_ticks(kind).then_some(Duration::from_secs(1)),
+                };
+                if self.animations {
+                    let glow = Duration::from_millis(33);
+                    Some(page.map_or(glow, |p| p.min(glow)))
+                } else {
+                    page
+                }
+            }
             State::Closed
                 if (self.closed_state().0 == Lead::Ring
                     || self.closed_state().1 == End::Ring
@@ -1345,6 +1353,7 @@ impl Island {
                 Some(self.call_tick().map_or(ring, |call| call.min(ring)))
             }
             State::Closed => self.call_tick(),
+            State::Voice if self.voice.live_active => Some(Duration::from_millis(33)),
             _ => None,
         }
     }
@@ -1386,6 +1395,9 @@ impl Island {
         }
         if self.switch.as_ref().is_some_and(|s| s.share(now) >= 1.0) {
             self.switch = None;
+        }
+        if self.state == State::Open && self.animations {
+            self.voice.tick_ambient();
         }
         if self.state == State::Voice {
             // Its face looks at the pointer, from where the face is on the screen.
@@ -1796,6 +1808,9 @@ impl Island {
     /// The wheel over the open island's header turns the pages, one a notch; over the page, the page's own (the
     /// lyrics scroll, the Usage page moves between plans).
     pub fn wheel(&mut self, delta: i32, x: i32, y: i32) -> bool {
+        if self.state == State::Open && self.animations {
+            self.voice.tick_ambient();
+        }
         if self.state == State::Voice {
             // Up brings the conversation, down over the row puts it away; open, it scrolls.
             let outline = self.outline();
@@ -2398,6 +2413,10 @@ impl Island {
                     let live = current && settled;
                     if view == State::Voice {
                         self.voice.draw_light(&cx(alpha, live, 0.0), &outline);
+                    } else if view == State::Open {
+                        let music_rgb = self.header_music().then(|| self.music.tint()).flatten();
+                        self.voice
+                            .draw_open_light(&cx(alpha, live, 0.0), &outline, music_rgb);
                     }
                     translated(context, 0.0, shift, || match view {
                         State::Closed
@@ -4252,8 +4271,7 @@ impl Island {
             day_long: wide(&clock::long_day(self.now), Style::HeaderDate),
             day_short: wide(&clock::short_day(self.now), Style::HeaderDate),
             ring: self.header_ring(),
-            // No ✦ in the header here: the assistant opens by its shortcut.
-            assistant: false,
+            assistant: self.voice_on,
             capture: self.last_settings.capture_button,
             icon_only: self.last_settings.icon_only_tabs,
             bars: self.header_music(),
@@ -4409,8 +4427,32 @@ impl Island {
                 }
             });
         }
-        // The gear's icon ends on the page's edge; its button is 4 px round it.
-        let gear_x = right - GEAR_ICON * scale;
+        // The close icon ends on the page's edge; its button is 4 px round it.
+        let close_x = right - GEAR_ICON * scale;
+        let close = Rect::new(
+            close_x - 4.0 * scale,
+            middle - (GEAR_ICON / 2.0 + 4.0) * scale,
+            (GEAR_ICON + 8.0) * scale,
+            (GEAR_ICON + 8.0) * scale,
+        );
+        let close_lit = cx.hover(close, HOVER);
+        if close_lit > 0.0 {
+            cx.pill(
+                close,
+                close.h / 2.0,
+                cx.white(if cx.glass { 0.16 } else { 0.1 } * close_lit),
+            );
+        }
+        let close_bright = cx.light((-3, 0, 0, 0), cx.hovered(close), HOVER, Curve::OutQuad);
+        cx.button_icon(
+            close,
+            "isle-close-symbolic",
+            GEAR_ICON * scale,
+            0.6 + 0.4 * close_bright,
+        );
+        cx.target(close, Action::Quit);
+        // The gear's icon sits to the left of close; its button is 4 px round it.
+        let gear_x = close_x - (GEAR_ICON + HEADER_SPACING + 4.0) * scale;
         let gear = Rect::new(
             gear_x - 4.0 * scale,
             middle - (GEAR_ICON / 2.0 + 4.0) * scale,
@@ -4483,8 +4525,31 @@ impl Island {
                 cx.rgba(rgb, 0.18),
             );
         }
-        // Then the status items, right to left: the capture button, the music's bars, the privacy dots.
+        // Then the status items, right to left: the assistant button, capture button, music's bars, privacy dots.
         let mut gap = HEADER_SPACING;
+        if self.voice_on {
+            let size = (GEAR_ICON + 8.0) * scale;
+            x -= gap * scale + size;
+            let sparkle = Rect::new(x, middle - size / 2.0, size, size);
+            let lit = cx.hover(sparkle, HOVER);
+            if lit > 0.0 {
+                cx.pill(
+                    sparkle,
+                    size / 2.0,
+                    cx.white(if cx.glass { 0.16 } else { 0.1 } * lit),
+                );
+            }
+            let ink = if cx.hovered(sparkle) {
+                1.0
+            } else if cx.glass {
+                0.73
+            } else {
+                0.6
+            };
+            cx.button_icon(sparkle, "isle-sparkle-symbolic", GEAR_ICON * scale, ink);
+            cx.target(sparkle, Action::Assistant(super::voice::Ask::Face));
+            gap = STATUS_SPACING;
+        }
         // The same for Snipping Tool's capture, while Settings shows it.
         if self.last_settings.capture_button {
             let size = (GEAR_ICON + 8.0) * scale;
@@ -4661,7 +4726,7 @@ fn home_cards(settings: &Settings) -> Vec<[f64; 2]> {
 
 /// Whether the assistant is on: Settings has it on and an AI it can ask was found here.
 fn assistant_shown(settings: &Settings) -> bool {
-    settings.voice_assistant && !crate::ai::installed_here().is_empty()
+    settings.voice_assistant
 }
 
 /// How much of the timer's phase is left, for its ring on the closed island: it drains as the time runs out.

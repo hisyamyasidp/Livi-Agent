@@ -76,8 +76,8 @@ pub(crate) fn width(parts: &Parts, day: Day, bars: bool, ring: bool, name: bool)
     if name && !parts.icon_only && parts.longest_name > 0.0 {
         left += TAB_LABEL_GAP + parts.longest_name;
     }
-    // From the right: the gear, the time, the day, the ring, then the status items (as `draw_header` places them).
-    let mut right = GEAR_ICON + SPACING + 4.0 + parts.time;
+    // From the right: close, the gear, the time, the day, the ring, then the status items (as `draw_header` places them).
+    let mut right = 2.0 * (GEAR_ICON + SPACING + 4.0) + parts.time;
     right += match day {
         Day::Long if parts.day_long > 0.0 => SPACING + parts.day_long,
         Day::Short if parts.day_short > 0.0 => SPACING + parts.day_short,

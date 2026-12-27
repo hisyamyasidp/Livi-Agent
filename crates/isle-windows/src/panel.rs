@@ -215,6 +215,13 @@ pub enum Key {
     VoiceProvider,
     /// The model of the AI picked (Claude's when Automatic).
     VoiceModel,
+    /// Gemini Live & Qwen settings (Livi-style).
+    GeminiApiKey,
+    GeminiLiveModel,
+    GeminiVoice,
+    AiSystemInstruction,
+    QwenApiKey,
+    QwenModel,
     KeepChat,
     UseSelection,
     ReadNotifications,
@@ -565,80 +572,16 @@ pub fn choose(settings: &Settings, key: Key, names: &'static [&'static str], i: 
     set(settings, key, Value::Chosen(i))
 }
 
-/// The assistant's groups: the voice assistant itself, then its look (prefs.js's `_voicePage` and `lookGroup`).
-fn assistant(settings: &Settings) -> Vec<Group> {
-    let automatic = automatic_id();
-    let (model_names, model_about) = drawn_model_row(settings);
-    let offered = offered_providers(&installed_ids(), &settings.voice_provider);
+pub const GEMINI_LIVE_MODEL_IDS: [&str; 2] = ["gemini-4-live", "gemini-3.8-live"];
+pub const GEMINI_LIVE_MODEL_NAMES: [&str; 2] = ["Gemini 4 Live", "Gemini 3.8 Live"];
+pub const GEMINI_VOICES: [&str; 8] = [
+    "Zephyr", "Puck", "Charon", "Kore", "Fenrir", "Aoede", "Leda", "Orus",
+];
+pub const QWEN_MODELS: [&str; 4] = ["qwen-plus", "qwen-max", "qwen-turbo", "qwen3-235b-a22b"];
+
+/// The assistant's groups: the voice assistant itself, Gemini Live, Qwen text, and its look.
+fn assistant(_settings: &Settings) -> Vec<Group> {
     let chat = self::notes().chat;
-    // What a person should know before asking (prefs.js's "About the AIs", said for Windows): which AIs Isle
-    // works with here, how each is installed and signed in to, and whose plan pays for the answers.
-    let installed = installed_ids();
-    let how = |id: &str, found: &'static str, install: &'static str| {
-        if installed.contains(&id) {
-            found
-        } else {
-            install
-        }
-    };
-    let mut notes = vec![
-        Row {
-            key: Key::AboutAi(0),
-            title: "Three AIs work with Isle",
-            subtitle: "Claude Code, Codex (ChatGPT) and Antigravity. Install one, sign in, and Isle finds it",
-            control: Control::Note,
-        },
-        Row {
-            key: Key::AboutAi(1),
-            title: "Claude Code",
-            subtitle: how(
-                "claude",
-                "Installed on this PC. Not signed in yet? Run claude in a terminal",
-                "In PowerShell: irm https://claude.ai/install.ps1 | iex. Then run claude and sign in",
-            ),
-            control: Control::Note,
-        },
-        Row {
-            key: Key::AboutAi(2),
-            title: "Codex (ChatGPT)",
-            subtitle: how(
-                "codex",
-                "Installed on this PC. Not signed in yet? Run codex login in a terminal",
-                "Install Node.js, then in a terminal: npm i -g @openai/codex. Then run codex login",
-            ),
-            control: Control::Note,
-        },
-        Row {
-            key: Key::AboutAi(3),
-            title: "Antigravity",
-            subtitle: how(
-                "agy",
-                "Installed on this PC. Not signed in yet? Run agy in a terminal",
-                "Get its installer at antigravity.google, then run agy and sign in with Google",
-            ),
-            control: Control::Note,
-        },
-        Row {
-            key: Key::AboutAi(4),
-            title: "Your own subscription",
-            subtitle: "Isle has no AI or account of its own: answers use your plan with that AI, and count toward it",
-            control: Control::Note,
-        },
-        Row {
-            key: Key::AboutAi(5),
-            title: "What leaves this computer",
-            subtitle: "What you ask, and what you let it see above, goes to the AI you picked, nowhere else",
-            control: Control::Note,
-        },
-    ];
-    if installed.contains(&"agy") {
-        notes.push(Row {
-            key: Key::AboutAi(6),
-            title: "Antigravity\u{2019}s terms",
-            subtitle: "Its terms bar third-party tools; Isle runs only the official agy, at your own risk",
-            control: Control::Note,
-        });
-    }
     vec![
         Group {
             title: "Assistant",
@@ -646,47 +589,26 @@ fn assistant(settings: &Settings) -> Vec<Group> {
                 Row {
                     key: Key::VoiceAssistant,
                     title: "AI Assistant",
-                    subtitle: if installed.is_empty() {
-                        "Off until Isle finds an AI: install one of the three below"
-                    } else {
-                        "Opens with the shortcut below. Off: Isle never asks an AI"
-                    },
+                    subtitle: "Opens with the shortcut below. Off: Isle never asks an AI",
                     control: Control::Switch,
                 },
                 Row {
                     key: Key::VoiceShortcut,
                     title: "Shortcut",
-                    subtitle: "Opens the assistant, ready to type to",
+                    subtitle: "Opens the assistant, ready to type or talk to",
                     control: Control::Recorder,
-                },
-                Row {
-                    key: Key::VoiceProvider,
-                    title: "AI to answer",
-                    subtitle: if offered.len() > 1 {
-                        "Which AI answers, signed in as you"
-                    } else {
-                        "Install Claude Code, Codex or Antigravity (agy), and sign in"
-                    },
-                    control: Control::Choice(provider_names(&offered, automatic)),
-                },
-                Row {
-                    key: Key::VoiceModel,
-                    title: "Model",
-                    subtitle: model_about,
-                    control: Control::Choice(model_names),
                 },
                 Row {
                     key: Key::KeepChat,
                     title: "Keep the conversation",
-                    subtitle: "Never more than a day; then it is deleted, with the AI\u{2019}s copy",
+                    subtitle: "Shared across text, voice and video modes",
                     control: Control::Choice(&KEEP_NAMES),
                 },
-                // Clickable only while there is one (prefs.js's `clearChat`).
                 Row {
                     key: Key::ClearChat,
                     title: "Clear the conversation now",
                     subtitle: if chat {
-                        "Deletes it here and the AI\u{2019}s copy of it"
+                        "Deletes the shared conversation history"
                     } else {
                         "There is no conversation to clear"
                     },
@@ -711,6 +633,15 @@ fn assistant(settings: &Settings) -> Vec<Group> {
             ],
         },
         Group {
+            title: "Livi AI (Env)",
+            rows: vec![Row {
+                key: Key::AboutAi(0),
+                title: "Groq Qwen & Gemini Live",
+                subtitle: "Teks: qwen/qwen3.8-27b (Groq) \u{2022} Voice/Video: Zephyr 24 kHz (Gemini Live) \u{2022} Key dari .env",
+                control: Control::Note,
+            }],
+        },
+        Group {
             title: "Look",
             rows: vec![
                 Row {
@@ -732,10 +663,6 @@ fn assistant(settings: &Settings) -> Vec<Group> {
                     control: Control::Choice(&GLOW_NAMES),
                 },
             ],
-        },
-        Group {
-            title: "About the AI",
-            rows: notes,
         },
     ]
 }
@@ -955,6 +882,8 @@ pub enum Control {
     /// A shortcut, set by pressing it (prefs.js's `shortcutRow`): clicked, the next keys pressed are it; Esc
     /// leaves it as it was, Backspace clears it.
     Recorder,
+    /// An editable text field (e.g., API key or system instruction).
+    Text { masked: bool },
 }
 
 /// What a picker's tiles show: the island in each look, shape or size, or the assistant in each shape or colour.
@@ -994,6 +923,8 @@ pub enum Value {
     Level(u8),
     /// A shortcut as Isle writes it ("Ctrl+Alt+M"); empty for none.
     Shortcut(String),
+    /// A text value (API key, system instruction).
+    Text(String),
 }
 
 /// The Top Bar section: the top bar's contents (shown only in the strip kept for the island, so turning them on
@@ -1987,9 +1918,29 @@ pub fn value(key: Key, settings: &Settings, starts_with_windows: bool) -> Value 
         Key::AgentClaude => Value::On(settings.agent_alerts_claude),
         Key::AgentCodex => Value::On(settings.agent_alerts_codex),
         Key::AgentAsksCodex => Value::On(settings.agent_asks_codex),
-        // Off while no AI is found, whatever is kept: on by itself once one is installed.
-        Key::VoiceAssistant => Value::On(settings.voice_assistant && !installed_ids().is_empty()),
+        Key::VoiceAssistant => Value::On(settings.voice_assistant),
         Key::VoiceShortcut => Value::Shortcut(settings.voice_shortcut.clone()),
+        Key::GeminiApiKey => Value::Text(settings.gemini_api_key.clone()),
+        Key::GeminiLiveModel => Value::Chosen(
+            GEMINI_LIVE_MODEL_IDS
+                .iter()
+                .position(|id| *id == settings.gemini_live_model)
+                .unwrap_or(0),
+        ),
+        Key::GeminiVoice => Value::Chosen(
+            GEMINI_VOICES
+                .iter()
+                .position(|v| *v == settings.gemini_voice)
+                .unwrap_or(0),
+        ),
+        Key::AiSystemInstruction => Value::Text(settings.ai_system_instruction.clone()),
+        Key::QwenApiKey => Value::Text(settings.qwen_api_key.clone()),
+        Key::QwenModel => Value::Chosen(
+            QWEN_MODELS
+                .iter()
+                .position(|m| *m == settings.qwen_model)
+                .unwrap_or(0),
+        ),
         Key::VoiceProvider => Value::Chosen(place(
             &offered_providers(&installed_ids(), &settings.voice_provider),
             &settings.voice_provider,
@@ -2173,13 +2124,22 @@ pub fn set(settings: &Settings, key: Key, value: Value) -> Settings {
         (Key::AgentClaude, Value::On(on)) => next.agent_alerts_claude = on,
         (Key::AgentCodex, Value::On(on)) => next.agent_alerts_codex = on,
         (Key::AgentAsksCodex, Value::On(on)) => next.agent_asks_codex = on,
-        // With no AI found it stays off, and what is kept stays as it was.
         (Key::VoiceAssistant, Value::On(on)) => {
-            if !installed_ids().is_empty() {
-                next.voice_assistant = on;
-            }
+            next.voice_assistant = on;
         }
         (Key::VoiceShortcut, Value::Shortcut(text)) => next.voice_shortcut = text,
+        (Key::GeminiApiKey, Value::Text(text)) => next.gemini_api_key = text.trim().into(),
+        (Key::GeminiLiveModel, Value::Chosen(i)) => {
+            next.gemini_live_model = GEMINI_LIVE_MODEL_IDS[i.min(GEMINI_LIVE_MODEL_IDS.len() - 1)].into();
+        }
+        (Key::GeminiVoice, Value::Chosen(i)) => {
+            next.gemini_voice = GEMINI_VOICES[i.min(GEMINI_VOICES.len() - 1)].into();
+        }
+        (Key::AiSystemInstruction, Value::Text(text)) => next.ai_system_instruction = text,
+        (Key::QwenApiKey, Value::Text(text)) => next.qwen_api_key = text.trim().into(),
+        (Key::QwenModel, Value::Chosen(i)) => {
+            next.qwen_model = QWEN_MODELS[i.min(QWEN_MODELS.len() - 1)].into();
+        }
         (Key::VoiceProvider, Value::Chosen(i)) => {
             let offered = offered_providers(&installed_ids(), &settings.voice_provider);
             next.voice_provider = offered[i.min(offered.len() - 1)].0.into()

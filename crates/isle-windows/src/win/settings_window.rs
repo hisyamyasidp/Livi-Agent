@@ -287,6 +287,8 @@ pub struct SettingsWindow {
     /// The shortcut being set (a recorder clicked): the next keys pressed are it; what was wrong with the last keys
     /// pressed, shown in its row meanwhile.
     pub recording: Option<Key>,
+    /// The text field being edited (API key or system instruction): its key and current draft text.
+    pub editing: Option<(Key, String)>,
     /// Each About link's words' width as last drawn: a click counts on the words alone.
     link_widths: RefCell<Vec<f64>>,
     /// The row whose button asks first (`questions.rs`), asking now in its place; its two buttons as last drawn
@@ -399,9 +401,14 @@ fn row_icon(key: Key) -> (&'static str, bool) {
         Key::AboutAi(_) => symbolic("isle-info-symbolic"),
         Key::Update => symbolic("isle-update-symbolic"),
         Key::BugReport => symbolic("isle-text"),
-        Key::VoiceAssistant | Key::VoiceProvider | Key::VoiceModel => {
-            symbolic("isle-sparkle-symbolic")
-        }
+        Key::VoiceAssistant
+        | Key::VoiceProvider
+        | Key::VoiceModel
+        | Key::GeminiApiKey
+        | Key::GeminiLiveModel
+        | Key::AiSystemInstruction => symbolic("isle-sparkle-symbolic"),
+        Key::GeminiVoice => symbolic("isle-mic-symbolic"),
+        Key::QwenApiKey | Key::QwenModel => symbolic("isle-text"),
         Key::BotShape => symbolic("isle-image"),
         Key::BotColor | Key::BotGlow => symbolic("isle-sun-symbolic"),
         Key::TallNotifications | Key::TallNotificationsFit => symbolic("isle-bell"),
@@ -529,6 +536,7 @@ impl SettingsWindow {
             bar_hot: false,
             bar_held: None,
             recording: None,
+            editing: None,
             link_widths: RefCell::default(),
             asking: None,
             answers: RefCell::default(),
@@ -925,11 +933,22 @@ impl SettingsWindow {
                         panel::value(row.key, settings, starts_with_windows),
                         &row_font,
                         &sub_font,
-                        (self.recording == Some(row.key)).then(|| {
-                            self.record_hint.unwrap_or(
-                                "Press the new keys \u{2022} Esc cancels \u{2022} Backspace clears",
-                            )
-                        }),
+                        (self.recording == Some(row.key))
+                            .then(|| {
+                                self.record_hint.unwrap_or(
+                                    "Press the new keys \u{2022} Esc cancels \u{2022} Backspace clears",
+                                )
+                            })
+                            .or_else(|| {
+                                self.editing
+                                    .as_ref()
+                                    .filter(|(k, _)| *k == row.key)
+                                    .map(|_| "Type or Ctrl+V to paste \u{2022} Enter saves \u{2022} Esc cancels")
+                            }),
+                        self.editing
+                            .as_ref()
+                            .filter(|(k, _)| *k == row.key)
+                            .map(|(_, text)| text.as_str()),
                     );
                     if let Control::Asking(action) = row.control {
                         let rects =
@@ -1312,6 +1331,10 @@ impl SettingsWindow {
                         }
                         Asked::Nothing
                     }
+                    (Control::Text { .. }, Value::Text(current)) => {
+                        self.editing = Some((key, current));
+                        Asked::Nothing
+                    }
                     // Buttons that only change a setting: done at once.
                     (Control::Button(_), _)
                         if matches!(key, Key::ResetPageOrder | Key::IgnoredApp(_)) =>
@@ -1342,6 +1365,9 @@ impl SettingsWindow {
     ) -> Option<Asked> {
         if let Some(key) = self.recording {
             return Some(self.record(key, virtual_key, settings));
+        }
+        if self.editing.is_some() {
+            return Some(self.edit_key(virtual_key, settings));
         }
         if let Some(key) = self.asking {
             return Some(self.answer_key(key, virtual_key, settings, starts_with_windows));
@@ -1527,9 +1553,10 @@ impl SettingsWindow {
         self.bar_held = None;
         let pressed = self.pressed.take().is_some();
         let recorded = self.recording.take().is_some();
+        let edited = self.editing.take().is_some();
         // A question goes unanswered once another window is used, as Windows' own flyouts close.
         let asked = self.asking.take().is_some();
-        std::mem::take(&mut self.ringed) || pressed || recorded || asked
+        std::mem::take(&mut self.ringed) || pressed || recorded || edited || asked
     }
 
     /// A key pressed while a row asks its question (`asking`): Tab and the arrows go between its two buttons, Space and
@@ -1629,6 +1656,79 @@ impl SettingsWindow {
         }
         self.recording = None;
         Asked::Settings(panel::set(settings, key, Value::Shortcut(name)))
+    }
+
+    fn edit_key(&mut self, virtual_key: u16, settings: &Settings) -> Asked {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            GetKeyState, VK_BACK, VK_CONTROL, VK_ESCAPE, VK_RETURN,
+        };
+        let Some((key, ref mut draft)) = self.editing else {
+            return Asked::Nothing;
+        };
+        let ctrl = unsafe { GetKeyState(i32::from(VK_CONTROL.0)) < 0 };
+        match virtual_key {
+            k if k == VK_ESCAPE.0 => {
+                self.editing = None;
+                Asked::Nothing
+            }
+            k if k == VK_RETURN.0 => {
+                let (_, text) = self.editing.take().unwrap();
+                Asked::Settings(panel::set(settings, key, Value::Text(text)))
+            }
+            k if k == VK_BACK.0 => {
+                draft.pop();
+                Asked::Nothing
+            }
+            k if ctrl && k == b'V' as u16 => {
+                fn read_clipboard_text(hwnd: HWND) -> Option<String> {
+                    use windows::Win32::System::DataExchange::{
+                        CloseClipboard, GetClipboardData, OpenClipboard,
+                    };
+                    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+                    const CF_UNICODETEXT: u32 = 13;
+                    unsafe {
+                        OpenClipboard(Some(hwnd)).ok()?;
+                        let out = (|| {
+                            let handle = GetClipboardData(CF_UNICODETEXT).ok()?;
+                            let ptr =
+                                GlobalLock(windows::Win32::Foundation::HGLOBAL(handle.0))
+                                    as *const u16;
+                            if ptr.is_null() {
+                                return None;
+                            }
+                            let mut len = 0usize;
+                            while *ptr.add(len) != 0 {
+                                len += 1;
+                            }
+                            let text =
+                                String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
+                            let _ = GlobalUnlock(windows::Win32::Foundation::HGLOBAL(handle.0));
+                            Some(text)
+                        })();
+                        let _ = CloseClipboard();
+                        out
+                    }
+                }
+                if let Some(pasted) = read_clipboard_text(self.hwnd) {
+                    let clean: String = pasted.chars().filter(|c| !c.is_control()).collect();
+                    draft.push_str(&clean);
+                }
+                Asked::Nothing
+            }
+            _ => Asked::Nothing,
+        }
+    }
+
+    pub fn char_input(&mut self, ch: char) -> bool {
+        let Some((_, ref mut draft)) = self.editing else {
+            return false;
+        };
+        if !ch.is_control() {
+            draft.push(ch);
+            true
+        } else {
+            false
+        }
     }
 
     fn spot(&self, x: f64, y: f64, settings: &Settings) -> Option<Spot> {
@@ -2385,6 +2485,7 @@ fn draw_row(
     row_font: &super::paint::Format,
     sub_font: &super::paint::Format,
     recording: Option<&str>,
+    editing: Option<&str>,
 ) {
     let (context, graphics, icons, s) = (cx.context, cx.graphics, cx.icons, cx.scale);
     let press = known(Spot::Row(row.key), 0);
@@ -2418,6 +2519,7 @@ fn draw_row(
         Control::Slider(..) => SLIDER_WIDTH + 100.0,
         Control::Button(_) => BUTTON.0 + 24.0,
         Control::Recorder => 190.0,
+        Control::Text { .. } => 210.0,
         Control::Picker(..) | Control::Note => 0.0,
         Control::Asking(_) => ANSWERS_ROOM,
     } * s;
@@ -2542,6 +2644,44 @@ fn draw_row(
             let _ = paint::outline_pill(context, [x, top, w, h], 4.0 * s, ui.stroke, s);
             if let Some(label) = label {
                 press_word(cx, press, &label, (x + w / 2.0, middle), ui.text);
+            }
+        }
+        (Control::Text { masked }, Value::Text(text)) => {
+            let h = KEYCAP_HEIGHT * s;
+            let top = middle - h / 2.0;
+            let w = 200.0 * s;
+            let x = edge - w;
+            let _ = paint::pill(context, x, top, w, h, 4.0 * s, ui.control);
+            let active = editing.is_some();
+            let _ = paint::outline_pill(
+                context,
+                [x, top, w, h],
+                4.0 * s,
+                if active { ui.accent } else { ui.stroke },
+                if active { 2.0 * s } else { s },
+            );
+            let shown = if let Some(draft) = editing {
+                if *masked && !draft.is_empty() {
+                    let tail: String = draft.chars().rev().take(4).collect::<String>().chars().rev().collect();
+                    format!("\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}{tail}|")
+                } else {
+                    format!("{draft}|")
+                }
+            } else if text.is_empty() {
+                "Click to set\u{2026}".into()
+            } else if *masked {
+                let tail: String = text.chars().rev().take(4).collect::<String>().chars().rev().collect();
+                format!("\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}{tail}")
+            } else {
+                text
+            };
+            let color = if editing.is_some() || !shown.starts_with("Click to set") {
+                ui.text
+            } else {
+                ui.secondary
+            };
+            if let Ok(label) = Text::fitted(graphics, &shown, row_font, 0.0, w - 16.0 * s) {
+                let _ = label.draw(context, x + 8.0 * s, middle - label.height / 2.0, color);
             }
         }
         (Control::Recorder, Value::Shortcut(text)) => {
