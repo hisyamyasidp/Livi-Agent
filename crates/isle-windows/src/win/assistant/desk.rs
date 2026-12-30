@@ -570,15 +570,20 @@ pub(super) fn check_takeover_pub() -> Result<(), String> {
 
 pub(super) fn log_line(msg: &str) {
     use std::io::Write;
+    const MAX_LOG_BYTES: u64 = 512 * 1024; // Auto-rotate at 512 KB so desk.log never bloats disk.
     let path = crate::win::paths::local().join("desk.log");
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
+    let truncate = std::fs::metadata(&path).is_ok_and(|m| m.len() >= MAX_LOG_BYTES);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.create(true).write(true);
+    if truncate {
+        opts.truncate(true);
+    } else {
+        opts.append(true);
+    }
+    if let Ok(mut f) = opts.open(path) {
         let secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
