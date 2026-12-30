@@ -2,6 +2,7 @@
 // Copyright (C) 2026 zickrian
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
+#![recursion_limit = "256"]
 
 // On Linux only their tests use them.
 #[cfg_attr(not(windows), allow(dead_code))]

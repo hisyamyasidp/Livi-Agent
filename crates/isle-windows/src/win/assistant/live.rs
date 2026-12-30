@@ -55,8 +55,8 @@ const VOICE_MODEL: &str = "models/gemini-2.5-flash-native-audio-preview-09-2025"
 const VIDEO_MODEL: &str = "models/gemini-4-live";
 const VOICE_PRESET: &str = "Zephyr";
 
-const LIVI_PROMPT: &str = "Kamu adalah Livi, asisten AI pribadi yang cerdas, responsif, dan sangat ceria (cheerful). \
-Jawab dengan gaya santai, hangat, ekspresif, dan singkat dalam Bahasa Indonesia.";
+const LIVI_PROMPT: &str = "You are Livi, a smart, responsive, and cheerful personal AI assistant. \
+Always speak and reply in the exact same language the user speaks (e.g. English, Indonesian, etc.) in a warm, natural, concise style.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Mode {
@@ -238,12 +238,13 @@ fn run_session(
     let mut sys = LIVI_PROMPT.to_owned();
     if is_desk {
         sys.push_str(
-            "\n\nMode Desk Dual-Model aktif (kamu = Voice gemini-4-live, Planner = gemini-3.8-flash + Set-of-Mark). ATURAN WAJIB: \
-            1) DILARANG KERAS menulis atau mengucapkan pemanggilan fungsi sebagai teks di chat! \
-            2) Untuk tugas kompleks, bermain catur, atau navigasi web/aplikasi yang butuh ketelitian tinggi, WAJIB delegasikan ke `desk_plan(goal)` (Planner gemini-3.8-flash akan berpikir, membaca Set-of-Mark, mengklik, dan memverifikasi layar secara otomatis)! \
-            3) Untuk klik cepat 1 elemen bernama (misal 'Pesan', 'Reels', 'Close'), boleh langsung panggil `screen_click_element(name)`. \
-            4) Untuk catur cepat 1 langkah, panggil `chess_move(from, to)` atau `chess_point(square)` — atau panggil `desk_plan('mainkan langkah terbaik catur')`. \
-            5) Jangan klik area Top Bar Isle di y=0..30.",
+            "\n\nDesk Dual-Model mode is active (Voice = gemini-4-live, Planner = gemini-3.5-flash-lite + Set-of-Mark). MANDATORY RULES: \
+            1) NEVER write or speak function calls as plain text! \
+            2) NEVER guess raw pixel coordinates (`screen_click(x,y)` or `screen_highlight(x1..y2)`)! For ALL clicks, highlights, points, or explanations on buttons, text, or icons (Like, Speaker/Mute, Comment, Share, Search, Profile, Chat), ALWAYS call `screen_click_element(name)`, `screen_highlight_element(name)`, `screen_point_element(name)`, or `screen_explain_element(name, title, explanation)`! \
+            3) For complex multi-step tasks, delegate to `desk_plan(goal)`. \
+            4) For browser tabs: ALWAYS use `list_tabs()` to count/list open tabs, `switch_tab(name)` to switch to an existing tab, and `close_tab(name?)` to close a single tab (NEVER call `window_control('close')` when the user only asked to close a tab!). \
+            5) For on-screen visuals: use `screen_diagram(title, steps, direction)` for flowcharts and `screen_chart(title, chart_type, data)` for bar/line charts. For scrolling to the next Reel/feed item, use `screen_scroll(lines='-5')` (NEGATIVE = scroll down/next). After 1 tool succeeds, do NOT repeat highlight/point calls and reply with ONE short sentence! \
+            6) Never click the top bar at y=0..30.",
         );
     }
     if !history.is_empty() {
@@ -382,6 +383,8 @@ fn run_session(
 
     let mut user_buf = String::new();
     let mut model_buf = String::new();
+    let mut last_model_sent = String::new();
+    let mut last_model_at = Instant::now() - Duration::from_secs(60);
 
     while !stop.load(Ordering::Relaxed) {
         match ws.recv_text(stop) {
@@ -444,8 +447,15 @@ fn run_session(
                                 push(Event::UserTranscript(user_buf.trim().to_owned()));
                                 user_buf.clear();
                             }
-                            if !model_buf.trim().is_empty() {
-                                push(Event::TurnDone);
+                            let trimmed = model_buf.trim().to_owned();
+                            if !trimmed.is_empty() {
+                                let is_dup = trimmed == last_model_sent
+                                    && last_model_at.elapsed() < Duration::from_secs(12);
+                                if !is_dup {
+                                    push(Event::TurnDone);
+                                    last_model_sent = trimmed;
+                                    last_model_at = Instant::now();
+                                }
                                 model_buf.clear();
                             }
                         }

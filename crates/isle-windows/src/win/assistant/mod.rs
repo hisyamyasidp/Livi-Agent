@@ -9,6 +9,7 @@ mod codex;
 mod context;
 pub mod desk;
 mod engine;
+pub mod guidance;
 pub mod live;
 pub(super) mod models;
 pub mod planner;
@@ -896,6 +897,7 @@ impl App {
             Ask::ToggleCrop => {
                 if self.island.voice.crop_active {
                     desk::set_crop(None);
+        guidance::clear();
                     self.island.voice.crop_active = false;
                 } else if let Some(rect) = desk::pick_crop_region() {
                     desk::set_crop(Some(rect));
@@ -923,6 +925,7 @@ impl App {
             session.stop();
         }
         desk::set_crop(None);
+        guidance::clear();
         self.island.voice.crop_active = false;
         unsafe {
             use windows::Win32::UI::WindowsAndMessaging::{
@@ -956,6 +959,7 @@ impl App {
             })
             .collect();
         if mode == live::Mode::Desk {
+            guidance::set_island_hwnd(self.island.hwnd);
             unsafe {
                 use windows::Win32::UI::WindowsAndMessaging::{
                     SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE,
@@ -1483,12 +1487,7 @@ impl App {
         }
         match id {
             CLOSE_TIMER if self.island.state == State::Voice => {
-                // Not while the pointer rests on it: it goes once the pointer leaves.
-                if self.island.voice.pointer_on && !self.island.voice.typing() {
-                    self.close_later(1200);
-                } else if !self.island.voice.typing() {
-                    self.assistant_close();
-                }
+                // Never auto-close the AI tab on a timer; only the user closes it explicitly.
             }
             WARM_TIMER => {
                 // The phase as last reported, not the view's: an answer that came with the island closed never
@@ -1594,9 +1593,7 @@ impl App {
             self.give_keys(false);
             self.island.voice.changed();
         }
-        if self.island.state == State::Voice && !self.island.voice.live_active {
-            self.assistant_close();
-        }
+        // Never auto-close State::Voice when another window takes focus; only the user closes it.
     }
 
     /// An answer, or what went wrong, come with the assistant closed: an alert that opens it again when clicked

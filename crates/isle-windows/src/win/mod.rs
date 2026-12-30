@@ -2311,6 +2311,10 @@ impl App {
 
     /// Hidden while an app or a game is full screen on the island's display (unless that is turned off).
     fn follow_fullscreen(&mut self) {
+        // Never auto-hide or collapse the AI tab (State::Voice); only the user closes it explicitly.
+        if self.island.state == State::Voice {
+            return;
+        }
         // Each copy on its own display, as the island on its.
         self.copies_fullscreen();
         self.hang();

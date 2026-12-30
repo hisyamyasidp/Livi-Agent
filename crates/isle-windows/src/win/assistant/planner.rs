@@ -11,18 +11,20 @@ use super::desk::{
 use super::qwen::env_key;
 use crate::win::http;
 
-const PLANNER_MODEL: &str = "gemini-3.8-flash";
-const TIMEOUT: Duration = Duration::from_secs(45);
+const PLANNER_MODEL: &str = "gemini-3.5-flash-lite";
+const FALLBACK_MODEL: &str = "gemini-2.5-flash";
+const TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_STEPS: usize = 6;
 
-const PLANNER_SYSTEM: &str = "Kamu adalah Desk Planner (gemini-3.8-flash) yang teliti, logis, dan akurat. \
-Tugasmu: menyelesaikan goal user di layar Windows dengan memanggil tool secara presisi.\n\
-ATURAN:\n\
-1) Pada gambar, setiap elemen UI interaktif diberi kotak & angka [1], [2], ... (Set-of-Mark). \
-   Untuk mengklik tombol/menu/chat/link, PRIORITASKAN `click_mark(id)` sesuai nomornya!\n\
-2) Jika sedang bermain catur: perhatikan posisi semua bidak, pikirkan taktik & keamanan raja, lalu gunakan `chess_move(from, to)` atau `chess_point(square)`.\n\
-3) Jika tool mengembalikan `screen_changed: false`, berarti klik belum berdampak — koreksi pilihanmu di langkah berikutnya.\n\
-4) Jika goal sudah selesai (atau menunggu giliran lawan di catur), jawab teks ringkas tanpa memanggil tool lagi.";
+const PLANNER_SYSTEM: &str = "You are Desk Planner (gemini-3.5-flash-lite), a careful, fast, and accurate desktop agent. \
+Always reply in the same language as the user's goal.\n\
+RULES:\n\
+1) On the image, interactive UI elements are marked with numbered badges [1], [2], ... (Set-of-Mark). \
+   To click buttons/menus/chats/links, PRIORITIZE `click_mark(id)` by its badge number!\n\
+2) NEVER guess raw pixels if an element has a name/text — prioritize `click_mark(id)` or `screen_click_element(name)`.\n\
+3) If a tool returns `screen_changed: false`, the click had no effect — self-correct on the next step.\n\
+4) If the user asks to SHOW / HIGHLIGHT / EXPLAIN / DIAGRAM / CHART on screen (without clicking), prioritize `screen_explain_element`, `screen_diagram`, `screen_chart`, `screen_highlight_element`, or `screen_point_element`.\n\
+5) Once the goal is done, reply with a concise summary without calling more tools.";
 
 pub fn run_goal(goal: &str) -> Result<String, String> {
     let api_key = env_key("GEMINI_API_KEY");
@@ -30,8 +32,11 @@ pub fn run_goal(goal: &str) -> Result<String, String> {
         return Err("GEMINI_API_KEY belum ada di .env.".into());
     }
     let client = http::client().ok_or_else(|| "Gagal membuat HTTP client.".to_string())?;
-    let url = format!(
+    let url_primary = format!(
         "https://generativelanguage.googleapis.com/v1beta/models/{PLANNER_MODEL}:generateContent?key={api_key}"
+    );
+    let url_fallback = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{FALLBACK_MODEL}:generateContent?key={api_key}"
     );
 
     let mut action_memory: Vec<String> = Vec::new();
@@ -93,13 +98,27 @@ pub fn run_goal(goal: &str) -> Result<String, String> {
         })
         .to_string();
 
-        let reply = http::post_json(&client, &url, &[], &payload, TIMEOUT)
-            .map_err(|()| "Timeout menghubungi Planner gemini-3.8-flash.".to_string())?;
-
-        if !reply.ok() {
-            log_line(&format!("PLANNER HTTP {}: {}", reply.status, reply.body));
-            return Err(format!("Planner error HTTP {}", reply.status));
-        }
+        let reply = match http::post_json(&client, &url_primary, &[], &payload, TIMEOUT) {
+            Ok(r) if r.ok() => r,
+            other => {
+                match &other {
+                    Ok(r) => log_line(&format!(
+                        "PLANNER {PLANNER_MODEL} HTTP {}, fallback ke {FALLBACK_MODEL}",
+                        r.status
+                    )),
+                    Err(()) => log_line(&format!(
+                        "PLANNER {PLANNER_MODEL} timeout, fallback ke {FALLBACK_MODEL}"
+                    )),
+                }
+                let fb = http::post_json(&client, &url_fallback, &[], &payload, TIMEOUT)
+                    .map_err(|()| format!("Timeout menghubungi Planner ({PLANNER_MODEL} & {FALLBACK_MODEL})."))?;
+                if !fb.ok() {
+                    log_line(&format!("PLANNER FALLBACK HTTP {}: {}", fb.status, fb.body));
+                    return Err(format!("Planner error HTTP {}", fb.status));
+                }
+                fb
+            }
+        };
 
         let val: Value = serde_json::from_str(&reply.body)
             .map_err(|_| "JSON tidak valid dari Planner.".to_string())?;

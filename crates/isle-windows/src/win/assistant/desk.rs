@@ -53,7 +53,7 @@ pub fn gemini_tools() -> Value {
             },
             {
                 "name": "screen_click",
-                "description": "Desk: Klik mouse pada koordinat ternormalisasi (x, y) skala 0..1000.",
+                "description": "FALLBACK TERAKHIR: Klik koordinat mentah (x, y) skala 0..1000. JANGAN pakai ini jika elemen punya nama/ikon — WAJIB coba `screen_click_element(name)` dulu!",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
@@ -154,6 +154,32 @@ pub fn gemini_tools() -> Value {
                 }
             },
             {
+                "name": "switch_tab",
+                "description": "Berpindah ke tab browser yang SUDAH TERBUKA (misal: Instagram, Threads, Chess, GitHub, YouTube, next, prev, atau angka 1..8) TANPA membuka tab baru.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "name": { "type": "STRING", "description": "Judul/nama tab yang sudah terbuka, atau 'next', 'prev', atau nomor tab '1'..'8'" }
+                    },
+                    "required": ["name"]
+                }
+            },
+            {
+                "name": "list_tabs",
+                "description": "Membaca daftar dan JUMLAH EKSAK semua tab browser yang sedang terbuka di jendela browser aktif (via Windows UIA). WAJIB panggil ini jika user bertanya berapa tab yang terbuka atau tab apa saja.",
+                "parameters": { "type": "OBJECT", "properties": {} }
+            },
+            {
+                "name": "close_tab",
+                "description": "Menutup 1 tab browser saja (Ctrl+W) TANPA menutup aplikasi browser-nya. Bisa kosong (menutup tab aktif) atau isi nama tab tertentu.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "name": { "type": "STRING", "description": "Opsional: judul tab yang ingin ditutup (kosongkan untuk menutup tab yang sedang aktif)" }
+                    }
+                }
+            },
+            {
                 "name": "screen_ocr",
                 "description": "Desk OCR: Membaca semua teks yang terlihat di layar beserta koordinat eksak (x, y) skala 0..1000 menggunakan Windows OCR (berguna untuk web/Instagram/canvas yang tidak terbaca UIA).",
                 "parameters": {
@@ -187,11 +213,11 @@ pub fn gemini_tools() -> Value {
             },
             {
                 "name": "screen_scroll",
-                "description": "Desk: Scroll mouse wheel (positif ke atas, negatif ke bawah).",
+                "description": "Desk: Scroll mouse wheel di area konten tengah. WAJIB: angka NEGATIF (misal -5) = layar turun / lanjut ke Reels/video berikutnya (seperti jari usap naik di HP); angka POSITIF (misal 5) = layar naik / kembali ke atas.",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
-                        "lines": { "type": "STRING", "description": "Jumlah baris scroll, misal 3 atau -3" }
+                        "lines": { "type": "STRING", "description": "Negatif (misal -5) untuk turun/next Reels, positif (misal 5) untuk naik/sebelumnya" }
                     },
                     "required": ["lines"]
                 }
@@ -255,53 +281,151 @@ pub fn gemini_tools() -> Value {
                 }
             },
             {
-                "name": "system_info",
-                "description": "Membaca info singkat PC saat ini: baterai, jendela aktif, dan waktu lokal.",
-                "parameters": { "type": "OBJECT", "properties": {} }
-            },
-            {
-                "name": "chess_calibrate",
-                "description": "Catur: Menyimpan batas papan catur 8x8 (x1,y1 pojok kiri-atas sampai x2,y2 pojok kanan-bawah skala 0..1000) agar chess_move 100% tepat di tengah petak.",
+                "name": "screen_highlight_element",
+                "description": "Visual Guidance EKSAK (UIA+OCR): Mencari tombol/teks/chat/ikon berdasarkan nama di layar lalu langsung menyorot bounding-box eksaknya dengan kotak putih terang + meredupkan area luar (tanpa klik). WAJIB pakai ini untuk menyorot elemen bernama agar 100% presisi!",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
-                        "x1": { "type": "STRING", "description": "Kiri papan 0..1000" },
-                        "y1": { "type": "STRING", "description": "Atas papan 0..1000" },
-                        "x2": { "type": "STRING", "description": "Kanan papan 0..1000" },
-                        "y2": { "type": "STRING", "description": "Bawah papan 0..1000" },
-                        "white_at_bottom": { "type": "STRING", "description": "true jika putih di bawah, false jika hitam di bawah" }
+                        "name": { "type": "STRING", "description": "Nama/teks tombol, chat, menu, atau elemen yang ingin disorot" },
+                        "label": { "type": "STRING", "description": "Opsional teks label penjelasan" },
+                        "duration_s": { "type": "STRING", "description": "Durasi tampil dalam detik (default 12)" }
+                    },
+                    "required": ["name"]
+                }
+            },
+            {
+                "name": "screen_point_element",
+                "description": "Point & Draw EKSAK (UIA+OCR): Mencari tombol/teks/chat/ikon berdasarkan nama lalu langsung menunjuk titik tengah eksaknya dengan lingkaran target bercahaya (tanpa klik). WAJIB pakai ini untuk menunjuk elemen bernama!",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "name": { "type": "STRING", "description": "Nama/teks elemen yang ingin ditunjuk" },
+                        "label": { "type": "STRING", "description": "Opsional teks label" },
+                        "color": { "type": "STRING", "description": "Opsional warna: cyan, yellow, red, green, white" },
+                        "duration_s": { "type": "STRING", "description": "Durasi tampil dalam detik (default 12)" }
+                    },
+                    "required": ["name"]
+                }
+            },
+            {
+                "name": "screen_highlight",
+                "description": "FALLBACK TERAKHIR Visual Guidance: Menyorot area (x1, y1)..(x2, y2) skala 0..1000. WAJIB coba `screen_highlight_element(name)` dulu untuk teks/tombol/ikon; jika `label` diisi, sistem juga akan otomatis menyocokkan ke UIA/OCR.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "x1": { "type": "STRING", "description": "X kiri 0..1000" },
+                        "y1": { "type": "STRING", "description": "Y atas 0..1000" },
+                        "x2": { "type": "STRING", "description": "X kanan 0..1000" },
+                        "y2": { "type": "STRING", "description": "Y bawah 0..1000" },
+                        "label": { "type": "STRING", "description": "Opsional teks label penjelasan" },
+                        "duration_s": { "type": "STRING", "description": "Durasi tampil dalam detik (default 12)" }
                     },
                     "required": ["x1", "y1", "x2", "y2"]
                 }
             },
             {
-                "name": "chess_point",
-                "description": "Catur: Mengarahkan kursor tepat ke tengah petak catur tertentu (misal square='e1' untuk raja putih). Papan otomatis terdeteksi.",
+                "name": "screen_point",
+                "description": "Point & Draw: Menunjuk titik (x, y) skala 0..1000 di layar dengan lingkaran target bercahaya + label (tanpa mengklik).",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
-                        "square": { "type": "STRING", "description": "Petak catur a1..h8, misal e1" },
-                        "white_at_bottom": { "type": "STRING", "description": "true jika putih di bawah, false jika hitam di bawah" }
+                        "x": { "type": "STRING", "description": "Koordinat X 0..1000" },
+                        "y": { "type": "STRING", "description": "Koordinat Y 0..1000" },
+                        "label": { "type": "STRING", "description": "Opsional teks label" },
+                        "color": { "type": "STRING", "description": "Opsional warna: cyan, yellow, red, green, white" },
+                        "duration_s": { "type": "STRING", "description": "Durasi tampil dalam detik (default 12)" }
                     },
-                    "required": ["square"]
+                    "required": ["x", "y"]
                 }
             },
             {
-                "name": "chess_move",
-                "description": "Catur: Menjalankan bidak dari petak asal ke tujuan (misal from='e2', to='e4'). Bisa sekalian isi x1,y1,x2,y2 jika papan belum dikalibrasi.",
+                "name": "screen_draw",
+                "description": "Point & Draw: Menggambar anotasi (arrow/panah, box/kotak, atau circle/lingkaran) di layar skala 0..1000 tanpa menghalangi klik.",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
-                        "from": { "type": "STRING", "description": "Petak asal, misal e2" },
-                        "to": { "type": "STRING", "description": "Petak tujuan, misal e4" },
-                        "x1": { "type": "STRING", "description": "Opsional kiri papan 0..1000" },
-                        "y1": { "type": "STRING", "description": "Opsional atas papan 0..1000" },
-                        "x2": { "type": "STRING", "description": "Opsional kanan papan 0..1000" },
-                        "y2": { "type": "STRING", "description": "Opsional bawah papan 0..1000" },
-                        "white_at_bottom": { "type": "STRING", "description": "true atau false" }
+                        "shape": { "type": "STRING", "description": "arrow, box, atau circle" },
+                        "x1": { "type": "STRING", "description": "X awal/pusat 0..1000" },
+                        "y1": { "type": "STRING", "description": "Y awal/pusat 0..1000" },
+                        "x2": { "type": "STRING", "description": "X akhir/radius 0..1000" },
+                        "y2": { "type": "STRING", "description": "Y akhir/radius 0..1000" },
+                        "color": { "type": "STRING", "description": "Opsional warna: cyan, yellow, red, green, white" },
+                        "label": { "type": "STRING", "description": "Opsional teks label" },
+                        "duration_s": { "type": "STRING", "description": "Durasi tampil dalam detik (default 12)" }
                     },
-                    "required": ["from", "to"]
+                    "required": ["shape", "x1", "y1", "x2", "y2"]
                 }
+            },
+            {
+                "name": "screen_explain_element",
+                "description": "Jarvis-style Callout EKSAK (UIA+OCR): Menyorot elemen/teks bernama di layar lalu menampilkan KARTU PENJELASAN melayang tepat di sampingnya (tembus klik). WAJIB pakai ini jika user minta dijelaskan suatu teks/tombol/bagian di layar!",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "name": { "type": "STRING", "description": "Nama/teks elemen di layar yang ingin dijelaskan" },
+                        "title": { "type": "STRING", "description": "Judul singkat kartu penjelasan" },
+                        "explanation": { "type": "STRING", "description": "Isi penjelasan ringkas (1-3 kalimat)" },
+                        "duration_s": { "type": "STRING", "description": "Durasi tampil dalam detik (default 14)" }
+                    },
+                    "required": ["name", "explanation"]
+                }
+            },
+            {
+                "name": "screen_explain",
+                "description": "Jarvis-style Callout: Menampilkan kartu penjelasan melayang di samping koordinat (x, y) skala 0..1000 (untuk area gambar/non-teks).",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "x": { "type": "STRING", "description": "Koordinat X 0..1000" },
+                        "y": { "type": "STRING", "description": "Koordinat Y 0..1000" },
+                        "title": { "type": "STRING", "description": "Judul singkat kartu penjelasan" },
+                        "explanation": { "type": "STRING", "description": "Isi penjelasan ringkas (1-3 kalimat)" },
+                        "duration_s": { "type": "STRING", "description": "Durasi tampil dalam detik (default 14)" }
+                    },
+                    "required": ["x", "y", "explanation"]
+                }
+            },
+            {
+                "name": "screen_diagram",
+                "description": "Menggambar DIAGRAM / FLOWCHART melayang di layar (Rust native dengan efek tarik box). Contoh steps: 'Input -> Proses -> Validasi -> Output'.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "title": { "type": "STRING", "description": "Judul diagram" },
+                        "steps": { "type": "STRING", "description": "Langkah/node dipisah dengan '->' (maks 7 node)" },
+                        "direction": { "type": "STRING", "description": "vertical (default) atau horizontal" },
+                        "x": { "type": "STRING", "description": "Opsional pusat X 0..1000 (default 500)" },
+                        "y": { "type": "STRING", "description": "Opsional pusat Y 0..1000 (default 500)" },
+                        "duration_s": { "type": "STRING", "description": "Durasi tampil dalam detik (default 16)" }
+                    },
+                    "required": ["title", "steps"]
+                }
+            },
+            {
+                "name": "screen_chart",
+                "description": "Menggambar GRAFIK (bar atau line chart) melayang di layar dengan efek tarik box. Contoh data: 'Sen:40, Sel:65, Rab:85, Kam:55'.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "title": { "type": "STRING", "description": "Judul grafik" },
+                        "chart_type": { "type": "STRING", "description": "bar atau line" },
+                        "data": { "type": "STRING", "description": "Pasangan Label:Nilai dipisah koma, misal 'A:20, B:50, C:80'" },
+                        "x": { "type": "STRING", "description": "Opsional pusat X 0..1000 (default 500)" },
+                        "y": { "type": "STRING", "description": "Opsional pusat Y 0..1000 (default 500)" },
+                        "duration_s": { "type": "STRING", "description": "Durasi tampil dalam detik (default 16)" }
+                    },
+                    "required": ["title", "data"]
+                }
+            },
+            {
+                "name": "screen_clear_guidance",
+                "description": "Menghapus semua sorotan Visual Guidance dan gambar Point & Draw di layar.",
+                "parameters": { "type": "OBJECT", "properties": {} }
+            },
+            {
+                "name": "system_info",
+                "description": "Membaca info singkat PC saat ini: baterai, jendela aktif, dan waktu lokal.",
+                "parameters": { "type": "OBJECT", "properties": {} }
             }
         ]
     }])
@@ -569,6 +693,15 @@ pub fn execute_tool(name: &str, args: &Value) -> Value {
             let app = args["app_name"].as_str().unwrap_or("");
             switch_app(app)
         }
+        "switch_tab" => {
+            let tab = args["name"].as_str().unwrap_or("");
+            switch_tab(tab)
+        }
+        "list_tabs" => return list_tabs_json(),
+        "close_tab" => {
+            let tab = args["name"].as_str().unwrap_or("");
+            close_tab(tab)
+        }
         "screen_elements" => {
             let query = args["query"].as_str().unwrap_or("");
             return uia_elements_json(query);
@@ -581,6 +714,152 @@ pub fn execute_tool(name: &str, args: &Value) -> Value {
             let name = args["name"].as_str().unwrap_or("");
             let dbl = parse_bool(&args["double_click"]);
             uia_click_element(name, dbl)
+        }
+        "screen_highlight_element" => {
+            let target = args["name"].as_str().unwrap_or("");
+            let label = args["label"].as_str().unwrap_or(target);
+            let dur = parse_i32(&args["duration_s"])
+                .map(|d| d.max(2) as u64)
+                .unwrap_or_else(super::guidance::default_duration);
+            let t_lc = target.to_ascii_lowercase();
+            if t_lc.contains("catur") || t_lc.contains("chess") || t_lc.contains("sudoku") || t_lc.contains("papan") {
+                let grid_n = if t_lc.contains("sudoku") { 9 } else { 8 };
+                if let Some([x1, y1, x2, y2]) = detect_grid_board(grid_n) {
+                    return json!({
+                        "ok": true,
+                        "message": super::guidance::show_highlight(x1, y1, x2, y2, label, dur).unwrap_or_default()
+                    });
+                }
+            }
+            find_best_element(target).and_then(|hit| {
+                let pad_x = 6;
+                let pad_y = 6;
+                let x1 = (hit.nx1 - pad_x).clamp(0, 1000);
+                let y1 = (hit.ny1 - pad_y).clamp(0, 1000);
+                let x2 = (hit.nx2 + pad_x).clamp(0, 1000);
+                let y2 = (hit.ny2 + pad_y).clamp(0, 1000);
+                super::guidance::show_highlight(x1, y1, x2, y2, label, dur)
+            })
+        }
+        "screen_point_element" => {
+            let target = args["name"].as_str().unwrap_or("");
+            let label = args["label"].as_str().unwrap_or(target);
+            let color = args["color"].as_str().unwrap_or("cyan");
+            let dur = parse_i32(&args["duration_s"])
+                .map(|d| d.max(2) as u64)
+                .unwrap_or_else(super::guidance::default_duration);
+            find_best_element(target)
+                .and_then(|hit| super::guidance::show_point(hit.nx, hit.ny, color, label, dur))
+        }
+        "screen_highlight" => {
+            let x1 = parse_i32(&args["x1"]).unwrap_or(200);
+            let y1 = parse_i32(&args["y1"]).unwrap_or(200);
+            let x2 = parse_i32(&args["x2"]).unwrap_or(800);
+            let y2 = parse_i32(&args["y2"]).unwrap_or(800);
+            let label = args["label"].as_str().unwrap_or("");
+            let dur = parse_i32(&args["duration_s"])
+                .map(|d| d.max(2) as u64)
+                .unwrap_or_else(super::guidance::default_duration);
+            // Auto-ground via UIA/OCR whenever a label is provided so guessed raw pixels never miss text/buttons!
+            if !label.trim().is_empty()
+                && let Ok(hit) = find_best_element(label)
+            {
+                let gx1 = (hit.nx1 - 8).clamp(0, 1000);
+                let gy1 = (hit.ny1 - 8).clamp(0, 1000);
+                let gx2 = (hit.nx2 + 8).clamp(0, 1000);
+                let gy2 = (hit.ny2 + 8).clamp(0, 1000);
+                super::guidance::show_highlight(gx1, gy1, gx2, gy2, label, dur)
+            } else {
+                super::guidance::show_highlight(x1, y1, x2, y2, label, dur)
+            }
+        }
+        "screen_point" => {
+            let x = parse_i32(&args["x"]).unwrap_or(500);
+            let y = parse_i32(&args["y"]).unwrap_or(500);
+            let label = args["label"].as_str().unwrap_or("");
+            let color = args["color"].as_str().unwrap_or("cyan");
+            let dur = parse_i32(&args["duration_s"])
+                .map(|d| d.max(2) as u64)
+                .unwrap_or_else(super::guidance::default_duration);
+            if !label.trim().is_empty()
+                && let Ok(hit) = find_best_element(label)
+            {
+                super::guidance::show_point(hit.nx, hit.ny, color, label, dur)
+            } else {
+                super::guidance::show_point(x, y, color, label, dur)
+            }
+        }
+        "screen_draw" => {
+            let shape = args["shape"].as_str().unwrap_or("box");
+            let x1 = parse_i32(&args["x1"]).unwrap_or(300);
+            let y1 = parse_i32(&args["y1"]).unwrap_or(300);
+            let x2 = parse_i32(&args["x2"]).unwrap_or(600);
+            let y2 = parse_i32(&args["y2"]).unwrap_or(600);
+            let color = args["color"].as_str().unwrap_or("cyan");
+            let label = args["label"].as_str().unwrap_or("");
+            let dur = parse_i32(&args["duration_s"])
+                .map(|d| d.max(2) as u64)
+                .unwrap_or_else(super::guidance::default_duration);
+            super::guidance::show_draw(shape, x1, y1, x2, y2, color, label, dur)
+        }
+        "screen_explain_element" => {
+            let target = args["name"].as_str().unwrap_or("");
+            let title = args["title"].as_str().unwrap_or(target);
+            let body = args["explanation"].as_str().unwrap_or("");
+            let dur = parse_i32(&args["duration_s"])
+                .map(|d| d.max(3) as u64)
+                .unwrap_or(14);
+            find_best_element(target).and_then(|hit| {
+                super::guidance::show_explain(
+                    hit.nx, hit.ny, hit.nx1, hit.ny1, hit.nx2, hit.ny2, title, body, dur,
+                )
+            })
+        }
+        "screen_explain" => {
+            let x = parse_i32(&args["x"]).unwrap_or(500);
+            let y = parse_i32(&args["y"]).unwrap_or(500);
+            let title = args["title"].as_str().unwrap_or("Penjelasan");
+            let body = args["explanation"].as_str().unwrap_or("");
+            let dur = parse_i32(&args["duration_s"])
+                .map(|d| d.max(3) as u64)
+                .unwrap_or(14);
+            super::guidance::show_explain(
+                x,
+                y,
+                (x - 18).clamp(0, 1000),
+                (y - 18).clamp(0, 1000),
+                (x + 18).clamp(0, 1000),
+                (y + 18).clamp(0, 1000),
+                title,
+                body,
+                dur,
+            )
+        }
+        "screen_diagram" => {
+            let title = args["title"].as_str().unwrap_or("Diagram");
+            let steps = args["steps"].as_str().unwrap_or("");
+            let dir = args["direction"].as_str().unwrap_or("vertical");
+            let x = parse_i32(&args["x"]).unwrap_or(500);
+            let y = parse_i32(&args["y"]).unwrap_or(500);
+            let dur = parse_i32(&args["duration_s"])
+                .map(|d| d.max(4) as u64)
+                .unwrap_or(16);
+            super::guidance::show_diagram(title, steps, dir, x, y, dur)
+        }
+        "screen_chart" => {
+            let title = args["title"].as_str().unwrap_or("Grafik");
+            let kind = args["chart_type"].as_str().unwrap_or("bar");
+            let data = args["data"].as_str().unwrap_or("");
+            let x = parse_i32(&args["x"]).unwrap_or(500);
+            let y = parse_i32(&args["y"]).unwrap_or(500);
+            let dur = parse_i32(&args["duration_s"])
+                .map(|d| d.max(4) as u64)
+                .unwrap_or(16);
+            super::guidance::show_chart(title, kind, data, x, y, dur)
+        }
+        "screen_clear_guidance" => {
+            super::guidance::clear();
+            Ok("Visual Guidance dibersihkan.".into())
         }
         other => Err(format!("Unknown Desk tool: {other}")),
     };
@@ -611,7 +890,7 @@ pub fn set_crop(rect: Option<[i32; 4]>) {
     }
 }
 
-fn norm_to_phys(nx: i32, ny: i32) -> (i32, i32) {
+pub(super) fn norm_to_phys(nx: i32, ny: i32) -> (i32, i32) {
     let _dpi = ThreadDpiGuard::enter();
     unsafe {
         let (rx, ry, rw, rh) = if let Some([x1, y1, x2, y2]) = get_crop() {
@@ -671,16 +950,27 @@ fn smooth_move_to(nx: i32, ny: i32) -> Result<String, String> {
     let w = unsafe { GetSystemMetrics(SM_CXSCREEN).max(1) };
     let h = unsafe { GetSystemMetrics(SM_CYSCREEN).max(1) };
     let move_flags = (MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE).0;
-    for i in 1..=6 {
+    let dx = (tx - pt.x) as f64;
+    let dy = (ty - pt.y) as f64;
+    let dist = dx.hypot(dy);
+    let steps = ((dist / 22.0).round() as i32).clamp(24, 44);
+    // Gentle perpendicular Bezier arc for natural, silky human-like cursor glide.
+    let arc = (dist * 0.08).clamp(8.0, 56.0);
+    let inv_d = if dist > 1.0 { 1.0 / dist } else { 0.0 };
+    let cx = (pt.x as f64 + tx as f64) * 0.5 - dy * inv_d * arc;
+    let cy = (pt.y as f64 + ty as f64) * 0.5 + dx * inv_d * arc;
+    for i in 1..=steps {
         check_takeover()?;
-        let t = i as f64 / 6.0;
-        let ease = 1.0 - (1.0 - t).powi(3);
-        let ix = (pt.x as f64 + (tx - pt.x) as f64 * ease).round() as i32;
-        let iy = (pt.y as f64 + (ty - pt.y) as f64 * ease).round() as i32;
+        let t = i as f64 / steps as f64;
+        // Quintic smootherstep (zero velocity & zero acceleration at start and end).
+        let s = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+        let u = 1.0 - s;
+        let ix = (u * u * pt.x as f64 + 2.0 * u * s * cx + s * s * tx as f64).round() as i32;
+        let iy = (u * u * pt.y as f64 + 2.0 * u * s * cy + s * s * ty as f64).round() as i32;
         let ax = ((ix as f64 / w as f64) * 65535.0).round() as i32;
         let ay = ((iy as f64 / h as f64) * 65535.0).round() as i32;
         send_mouse(move_flags, ax.clamp(0, 65535), ay.clamp(0, 65535), 0);
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::thread::sleep(std::time::Duration::from_millis(8));
     }
     let (ax, ay) = norm_to_abs(nx, ny);
     send_mouse(move_flags, ax, ay, 0);
@@ -852,6 +1142,20 @@ fn key_combo(combo: &str) -> Result<String, String> {
 
 fn scroll(lines: i32) -> Result<String, String> {
     check_takeover()?;
+    ensure_non_isle_focus();
+    let _dpi = ThreadDpiGuard::enter();
+    let mut pt = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut pt);
+        let sw = GetSystemMetrics(SM_CXSCREEN).max(1);
+        let sh = GetSystemMetrics(SM_CYSCREEN).max(1);
+        let nx = (pt.x * 1000) / sw;
+        let ny = (pt.y * 1000) / sh;
+        // Move cursor off sidebars / top bar so scroll hits the actual main content (e.g. Reels video).
+        if nx < 170 || nx > 880 || ny < 100 {
+            let _ = smooth_move_to(500, 500);
+        }
+    }
     send_mouse(MOUSEEVENTF_WHEEL.0, 0, 0, lines * 120);
     Ok(format!("Scroll {lines} baris."))
 }
@@ -1079,6 +1383,10 @@ fn ocr_find_elements(query: &str) -> Result<Vec<UiaElement>, String> {
                 let cy = f64::from(r.Y) + f64::from(r.Height) / 2.0;
                 let nx = ((cx / sw) * 1000.0).round() as i32;
                 let ny = ((cy / sh) * 1000.0).round() as i32;
+                let nx1 = ((f64::from(r.X) / sw) * 1000.0).floor() as i32;
+                let ny1 = ((f64::from(r.Y) / sh) * 1000.0).floor() as i32;
+                let nx2 = (((f64::from(r.X) + f64::from(r.Width)) / sw) * 1000.0).ceil() as i32;
+                let ny2 = (((f64::from(r.Y) + f64::from(r.Height)) / sh) * 1000.0).ceil() as i32;
                 let area = (f64::from(r.Width) * f64::from(r.Height)) as i64;
                 if (0..=1000).contains(&nx) && (0..=1000).contains(&ny) {
                     out.push(UiaElement {
@@ -1086,30 +1394,56 @@ fn ocr_find_elements(query: &str) -> Result<Vec<UiaElement>, String> {
                         kind: "OCR-Word",
                         nx,
                         ny,
+                        nx1: nx1.clamp(0, 1000),
+                        ny1: ny1.clamp(0, 1000),
+                        nx2: nx2.clamp(0, 1000),
+                        ny2: ny2.clamp(0, 1000),
                         area,
                     });
                 }
             }
         }
-        // Also match full line if query spans multiple words (e.g. "Tri Wahyu Abh").
+        // Also match full line if query spans multiple words (e.g. "Tri Wahyu Abh", "Gaya Aerodinamika").
         if !q.is_empty()
             && q.contains(' ')
             && line_text.to_ascii_lowercase().contains(&q)
-            && let Some(first) = words.GetAt(0).ok()
-            && let Ok(r) = first.BoundingRect()
         {
-            let cx = f64::from(r.X) + f64::from(r.Width) / 2.0;
-            let cy = f64::from(r.Y) + f64::from(r.Height) / 2.0;
-            let nx = ((cx / sw) * 1000.0).round() as i32;
-            let ny = ((cy / sh) * 1000.0).round() as i32;
-            if (0..=1000).contains(&nx) && (0..=1000).contains(&ny) {
-                out.push(UiaElement {
-                    name: line_text.trim().to_owned(),
-                    kind: "OCR-Line",
-                    nx,
-                    ny,
-                    area: 1000,
-                });
+            let mut min_x = f64::MAX;
+            let mut min_y = f64::MAX;
+            let mut max_x = f64::MIN;
+            let mut max_y = f64::MIN;
+            for j in 0..words.Size().unwrap_or(0) {
+                if let Ok(w_item) = words.GetAt(j)
+                    && let Ok(r) = w_item.BoundingRect()
+                {
+                    min_x = min_x.min(f64::from(r.X));
+                    min_y = min_y.min(f64::from(r.Y));
+                    max_x = max_x.max(f64::from(r.X) + f64::from(r.Width));
+                    max_y = max_y.max(f64::from(r.Y) + f64::from(r.Height));
+                }
+            }
+            if min_x < max_x && min_y < max_y {
+                let cx = (min_x + max_x) / 2.0;
+                let cy = (min_y + max_y) / 2.0;
+                let nx = ((cx / sw) * 1000.0).round() as i32;
+                let ny = ((cy / sh) * 1000.0).round() as i32;
+                let nx1 = ((min_x / sw) * 1000.0).floor() as i32;
+                let ny1 = ((min_y / sh) * 1000.0).floor() as i32;
+                let nx2 = ((max_x / sw) * 1000.0).ceil() as i32;
+                let ny2 = ((max_y / sh) * 1000.0).ceil() as i32;
+                if (0..=1000).contains(&nx) && (0..=1000).contains(&ny) {
+                    out.push(UiaElement {
+                        name: line_text.trim().to_owned(),
+                        kind: "OCR-Line",
+                        nx,
+                        ny,
+                        nx1: nx1.clamp(0, 1000),
+                        ny1: ny1.clamp(0, 1000),
+                        nx2: nx2.clamp(0, 1000),
+                        ny2: ny2.clamp(0, 1000),
+                        area: ((max_x - min_x) * (max_y - min_y)) as i64,
+                    });
+                }
             }
         }
         if out.len() >= 100 {
@@ -1129,7 +1463,11 @@ fn ocr_elements_json(query: &str) -> Value {
                         "name": e.name,
                         "type": e.kind,
                         "x": e.nx,
-                        "y": e.ny
+                        "y": e.ny,
+                        "x1": e.nx1,
+                        "y1": e.ny1,
+                        "x2": e.nx2,
+                        "y2": e.ny2
                     })
                 })
                 .collect();
@@ -1407,85 +1745,171 @@ fn auto_detect_chessboard(white_at_bottom: bool) -> Option<ChessBoard> {
         (w, h, bgra)
     };
 
-    let diff_h = |x: i32, y: i32| -> i32 {
-        let i1 = ((y * w + x) * 4) as usize;
-        let i2 = ((y * w + (x + 1)) * 4) as usize;
-        (i32::from(bgra[i1]) - i32::from(bgra[i2])).abs()
-            + (i32::from(bgra[i1 + 1]) - i32::from(bgra[i2 + 1])).abs()
-            + (i32::from(bgra[i1 + 2]) - i32::from(bgra[i2 + 2])).abs()
-    };
-    let diff_v = |x: i32, y: i32| -> i32 {
-        let i1 = ((y * w + x) * 4) as usize;
-        let i2 = (((y + 1) * w + x) * 4) as usize;
-        (i32::from(bgra[i1]) - i32::from(bgra[i2])).abs()
-            + (i32::from(bgra[i1 + 1]) - i32::from(bgra[i2 + 1])).abs()
-            + (i32::from(bgra[i1 + 2]) - i32::from(bgra[i2 + 2])).abs()
-    };
+    // Column & row edge-projection detector: works for both 8x8 Chessboards and 9x9 Sudoku boards
+    // even when chess pieces or digits sit inside the squares!
+    if let Some([nx1, ny1, nx2, ny2]) = detect_grid_board_from_bgra(&bgra, w, h, 8) {
+        let board = ChessBoard {
+            x1: nx1,
+            y1: ny1,
+            x2: nx2,
+            y2: ny2,
+            white_at_bottom,
+        };
+        if let Ok(mut g) = CHESS_BOARD.lock() {
+            *g = Some(board);
+        }
+        log_line(&format!("Auto-detected 8x8 chessboard: ({nx1},{ny1})-({nx2},{ny2})"));
+        return Some(board);
+    }
+    None
+}
 
-    // Sample horizontal scanlines across middle of screen to find 7 evenly-spaced square boundaries.
-    let mut best: Option<(i32, i32, i32)> = None; // (x1, x2, sq_size)
-    for y in ((h / 4)..(3 * h / 4)).step_by(24) {
-        let mut edges = Vec::new();
+fn detect_grid_board(grid_n: usize) -> Option<[i32; 4]> {
+    use std::ffi::c_void;
+    use windows::Win32::Graphics::Gdi::{
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC,
+        DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY, SelectObject,
+    };
+    let _dpi = ThreadDpiGuard::enter();
+    let (w, h, bgra) = unsafe {
+        let w = GetSystemMetrics(SM_CXSCREEN);
+        let h = GetSystemMetrics(SM_CYSCREEN);
+        if w <= 200 || h <= 200 {
+            return None;
+        }
+        let sdc = GetDC(None);
+        if sdc.is_invalid() {
+            return None;
+        }
+        let mdc = CreateCompatibleDC(Some(sdc));
+        let bmp = CreateCompatibleBitmap(sdc, w, h);
+        let old = SelectObject(mdc, bmp.into());
+        let ok = BitBlt(mdc, 0, 0, w, h, Some(sdc), 0, 0, SRCCOPY).is_ok();
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
+        let lines = if ok {
+            GetDIBits(
+                mdc,
+                bmp,
+                0,
+                h as u32,
+                Some(bgra.as_mut_ptr() as *mut c_void),
+                &mut bmi,
+                DIB_RGB_COLORS,
+            )
+        } else {
+            0
+        };
+        SelectObject(mdc, old);
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(mdc);
+        ReleaseDC(None, sdc);
+        if lines == 0 {
+            return None;
+        }
+        (w, h, bgra)
+    };
+    detect_grid_board_from_bgra(&bgra, w, h, grid_n)
+}
+
+fn detect_grid_board_from_bgra(bgra: &[u8], w: i32, h: i32, grid_n: usize) -> Option<[i32; 4]> {
+    let inner = grid_n.saturating_sub(1); // 7 inner lines for 8x8 chess, 8 for 9x9 sudoku
+    if inner < 6 {
+        return None;
+    }
+    // 1. Project vertical edge energy onto X (every 4th row for speed).
+    let mut col_e = vec![0u32; w as usize];
+    for y in (80..(h - 30)).step_by(4) {
+        let row = (y * w) as usize;
         for x in 10..(w - 10) {
-            if diff_h(x, y) > 45 {
-                if edges.last().is_none_or(|&prev| x - prev > 12) {
-                    edges.push(x);
-                }
-            }
-        }
-        for win in edges.windows(7) {
-            let steps: Vec<i32> = win.windows(2).map(|p| p[1] - p[0]).collect();
-            let avg = steps.iter().sum::<i32>() / 6;
-            if (45..=160).contains(&avg) && steps.iter().all(|&s| (s - avg).abs() <= 4) {
-                let x1 = win[0] - avg;
-                let x2 = win[6] + avg;
-                if x1 >= 0 && x2 <= w {
-                    best = Some((x1, x2, avg));
-                    break;
-                }
-            }
-        }
-        if best.is_some() {
-            break;
-        }
-    }
-    let (px1, px2, sq) = best?;
-    // Now find top edge py1 along a vertical line inside the board.
-    let sample_x = px1 + sq / 2;
-    let mut v_edges = Vec::new();
-    for y in 40..(h - 10) {
-        if diff_v(sample_x, y) > 45 {
-            if v_edges.last().is_none_or(|&prev| y - prev > 12) {
-                v_edges.push(y);
+            let i1 = (row + x as usize) * 4;
+            let i2 = i1 + 4;
+            let d = (i32::from(bgra[i1]) - i32::from(bgra[i2])).abs()
+                + (i32::from(bgra[i1 + 1]) - i32::from(bgra[i2 + 1])).abs()
+                + (i32::from(bgra[i1 + 2]) - i32::from(bgra[i2 + 2])).abs();
+            if d > 36 {
+                col_e[x as usize] += 1;
             }
         }
     }
-    let mut py1 = None;
-    for win in v_edges.windows(7) {
+    let min_col_hits = ((h as u32) / 14).max(16);
+    let mut x_peaks = Vec::new();
+    for x in 12..(w - 12) {
+        let v = col_e[x as usize];
+        if v >= min_col_hits && v >= col_e[(x - 1) as usize] && v >= col_e[(x + 1) as usize] {
+            if x_peaks.last().is_none_or(|&p: &i32| x - p > 20) {
+                x_peaks.push(x);
+            }
+        }
+    }
+    let mut best_x: Option<(i32, i32, i32)> = None;
+    for win in x_peaks.windows(inner) {
         let steps: Vec<i32> = win.windows(2).map(|p| p[1] - p[0]).collect();
-        if steps.iter().all(|&s| (s - sq).abs() <= 5) {
-            py1 = Some((win[0] - sq).max(0));
+        let avg = steps.iter().sum::<i32>() / (inner as i32 - 1);
+        if (36..=150).contains(&avg) && steps.iter().all(|&s| (s - avg).abs() <= 5) {
+            let x1 = (win[0] - avg).max(0);
+            let x2 = (win[inner - 1] + avg).min(w);
+            best_x = Some((x1, x2, avg));
             break;
         }
     }
-    let py1 = py1?;
-    let py2 = (py1 + sq * 8).min(h);
+    let (px1, px2, sq) = best_x?;
+
+    // 2. Project horizontal edge energy onto Y strictly inside [px1..px2].
+    let mut row_e = vec![0u32; h as usize];
+    for y in 40..(h - 10) {
+        let r1 = (y * w) as usize;
+        let r2 = ((y + 1) * w) as usize;
+        for x in ((px1 + 4)..(px2 - 4)).step_by(4) {
+            let i1 = (r1 + x as usize) * 4;
+            let i2 = (r2 + x as usize) * 4;
+            let d = (i32::from(bgra[i1]) - i32::from(bgra[i2])).abs()
+                + (i32::from(bgra[i1 + 1]) - i32::from(bgra[i2 + 1])).abs()
+                + (i32::from(bgra[i1 + 2]) - i32::from(bgra[i2 + 2])).abs();
+            if d > 36 {
+                row_e[y as usize] += 1;
+            }
+        }
+    }
+    let min_row_hits = (((px2 - px1) as u32) / 14).max(16);
+    let mut y_peaks = Vec::new();
+    for y in 42..(h - 12) {
+        let v = row_e[y as usize];
+        if v >= min_row_hits && v >= row_e[(y - 1) as usize] && v >= row_e[(y + 1) as usize] {
+            if y_peaks.last().is_none_or(|&p: &i32| y - p > 20) {
+                y_peaks.push(y);
+            }
+        }
+    }
+    let mut best_y: Option<i32> = None;
+    for win in y_peaks.windows(inner) {
+        let steps: Vec<i32> = win.windows(2).map(|p| p[1] - p[0]).collect();
+        if steps.iter().all(|&s| (s - sq).abs() <= 6) {
+            best_y = Some((win[0] - sq).max(0));
+            break;
+        }
+    }
+    let py1 = best_y?;
+    let py2 = (py1 + sq * grid_n as i32).min(h);
     let nx1 = ((f64::from(px1) / f64::from(w)) * 1000.0).round() as i32;
     let ny1 = ((f64::from(py1) / f64::from(h)) * 1000.0).round() as i32;
     let nx2 = ((f64::from(px2) / f64::from(w)) * 1000.0).round() as i32;
     let ny2 = ((f64::from(py2) / f64::from(h)) * 1000.0).round() as i32;
-    let board = ChessBoard {
-        x1: nx1,
-        y1: ny1,
-        x2: nx2,
-        y2: ny2,
-        white_at_bottom,
-    };
-    if let Ok(mut g) = CHESS_BOARD.lock() {
-        *g = Some(board);
-    }
-    log_line(&format!("Auto-detected chessboard: ({nx1},{ny1})-({nx2},{ny2}) sq={sq}px"));
-    Some(board)
+    log_line(&format!(
+        "detect_grid_board({grid_n}x{grid_n}): ({nx1},{ny1})..({nx2},{ny2}) sq={sq}px"
+    ));
+    Some([nx1, ny1, nx2, ny2])
 }
 
 fn ensure_chessboard(white_at_bottom: bool) -> Result<ChessBoard, String> {
@@ -1919,6 +2343,10 @@ struct UiaElement {
     kind: &'static str,
     nx: i32,
     ny: i32,
+    nx1: i32,
+    ny1: i32,
+    nx2: i32,
+    ny2: i32,
     area: i64,
 }
 
@@ -1949,7 +2377,8 @@ fn target_windows() -> Vec<windows::Win32::Foundation::HWND> {
     use windows::Win32::Foundation::{HWND, LPARAM};
     use windows_core::BOOL;
     use windows::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetWindowTextLengthW, IsIconic, IsWindowVisible,
+        EnumWindows, GetClassNameW, GetWindowTextLengthW, GetWindowThreadProcessId, IsIconic,
+        IsWindowVisible,
     };
 
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -1957,10 +2386,16 @@ fn target_windows() -> Vec<windows::Win32::Foundation::HWND> {
             if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
                 return BOOL(1);
             }
+            let mut pid = 0u32;
+            let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == std::process::id() {
+                return BOOL(1);
+            }
             let mut cls = [0u16; 64];
             let len = GetClassNameW(hwnd, &mut cls);
             let class_name = String::from_utf16_lossy(&cls[..len as usize]);
             if class_name.starts_with("Isle")
+                || class_name.starts_with("Livi")
                 || class_name == "Shell_TrayWnd"
                 || class_name == "Progman"
                 || class_name == "WorkerW"
@@ -2067,12 +2502,20 @@ fn collect_uia_elements(query: &str) -> Result<Vec<UiaElement>, String> {
                     let cy = (rect.top + rect.bottom) as f64 / 2.0;
                     let nx = ((cx / sw) * 1000.0).round() as i32;
                     let ny = ((cy / sh) * 1000.0).round() as i32;
+                    let nx1 = ((rect.left as f64 / sw) * 1000.0).floor() as i32;
+                    let ny1 = ((rect.top as f64 / sh) * 1000.0).floor() as i32;
+                    let nx2 = ((rect.right as f64 / sw) * 1000.0).ceil() as i32;
+                    let ny2 = ((rect.bottom as f64 / sh) * 1000.0).ceil() as i32;
                     if (0..=1000).contains(&nx) && (0..=1000).contains(&ny) {
                         out.push(UiaElement {
                             name,
                             kind,
                             nx,
                             ny,
+                            nx1: nx1.clamp(0, 1000),
+                            ny1: ny1.clamp(0, 1000),
+                            nx2: nx2.clamp(0, 1000),
+                            ny2: ny2.clamp(0, 1000),
                             area,
                         });
                         if out.len() >= 120 {
@@ -2104,7 +2547,11 @@ fn uia_elements_json(query: &str) -> Value {
                         "name": e.name,
                         "type": e.kind,
                         "x": e.nx,
-                        "y": e.ny
+                        "y": e.ny,
+                        "x1": e.nx1,
+                        "y1": e.ny1,
+                        "x2": e.nx2,
+                        "y2": e.ny2
                     })
                 })
                 .collect();
@@ -2124,7 +2571,90 @@ fn clean_query(raw: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn uia_click_element(target: &str, double_click: bool) -> Result<String, String> {
+fn levenshtein(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    if a.is_empty() {
+        return b.len();
+    }
+    if b.is_empty() {
+        return a.len();
+    }
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut curr = vec![0usize; b.len() + 1];
+    for (i, &ca) in a.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, &cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b.len()]
+}
+
+fn score_element_against_tokens(name: &str, full_q: &str, tokens: &[String]) -> Option<(usize, usize, usize)> {
+    let name_lc = clean_query(name);
+    if name_lc.is_empty() {
+        return None;
+    }
+    // Penalize secondary/overflow controls ("more actions", "rename", "delete") unless user asked for them.
+    let secondary_words = ["more actions", "rename", "delete", "remove", "settings", "edit"];
+    let secondary_penalty = usize::from(
+        secondary_words
+            .iter()
+            .any(|w| name_lc.contains(w) && !full_q.contains(w)),
+    );
+
+    if name_lc == full_q {
+        return Some((0, secondary_penalty, 0));
+    }
+    if name_lc.contains(full_q) {
+        return Some((0, secondary_penalty, 1));
+    }
+
+    let words: Vec<&str> = name_lc.split_whitespace().collect();
+    let mut matched = 0usize;
+    let mut total_dist = 0usize;
+
+    for tok in tokens {
+        if words.iter().any(|w| *w == tok.as_str()) {
+            matched += 1;
+            continue;
+        }
+        if name_lc.contains(tok.as_str()) {
+            matched += 1;
+            total_dist += 1;
+            continue;
+        }
+        if tok.len() >= 4 {
+            let max_dist = if tok.len() >= 6 { 2 } else { 1 };
+            let mut best_d: Option<usize> = None;
+            for w in &words {
+                if w.len() < 3 || w.len().abs_diff(tok.len()) > max_dist {
+                    continue;
+                }
+                let d = levenshtein(w, tok);
+                if d <= max_dist {
+                    best_d = Some(best_d.map_or(d, |b| b.min(d)));
+                }
+            }
+            if let Some(d) = best_d {
+                matched += 1;
+                total_dist += 1 + d;
+            }
+        }
+    }
+
+    if matched == 0 {
+        return None;
+    }
+    // Lower tuple is better: fewer unmatched tokens first, then no secondary penalty, then smaller edit distance.
+    let unmatched = tokens.len().saturating_sub(matched);
+    Some((unmatched, secondary_penalty, total_dist + 2))
+}
+
+fn find_best_element(target: &str) -> Result<UiaElement, String> {
     let cleaned = clean_query(target);
     let target_lc = if cleaned.is_empty() {
         target.trim().to_ascii_lowercase()
@@ -2134,73 +2664,186 @@ fn uia_click_element(target: &str, double_click: bool) -> Result<String, String>
     if target_lc.is_empty() {
         return Err("Nama elemen tidak boleh kosong.".into());
     }
-    let mut queries: Vec<String> = match target_lc.as_str() {
-        "silang" | "tutup" | "x" | "close" => vec!["close".into(), "tutup".into()],
-        "minimize" | "perkecil" => vec!["minimize".into()],
-        "maximize" | "perbesar" => vec!["maximize".into()],
-        _ => vec![target_lc.clone()],
+    let full_q = match target_lc.as_str() {
+        "silang" | "tutup" | "x" | "close" => "close".to_owned(),
+        "minimize" | "perkecil" => "minimize".to_owned(),
+        "maximize" | "perbesar" => "maximize".to_owned(),
+        _ => target_lc.clone(),
     };
-    // Also add individual tokens (>= 3 chars) so "Mama<" or partial phrases still match.
-    for tok in target_lc.split_whitespace() {
-        if tok.len() >= 3 && !queries.iter().any(|q| q == tok) {
-            queries.push(tok.to_owned());
-        }
+    let mut tokens: Vec<String> = full_q
+        .split_whitespace()
+        .filter(|t| t.len() >= 3)
+        .map(str::to_owned)
+        .collect();
+    if tokens.is_empty() {
+        tokens.push(full_q.clone());
     }
-    let mut items = Vec::new();
-    for q in &queries {
-        items = collect_uia_elements(q)?;
-        if !items.is_empty() {
-            break;
-        }
-    }
-    if items.is_empty() {
-        // Fallback ke Windows Built-in OCR jika UIA tidak menemukan elemennya (misal web Instagram/canvas).
-        let mut ocr_items = Vec::new();
-        for q in &queries {
-            ocr_items = ocr_find_elements(q).unwrap_or_default();
-            if !ocr_items.is_empty() {
-                break;
+    // Expand common UI/icon synonyms (Instagram/YouTube/Windows apps) so voice queries hit UIA accurately.
+    let mut extra_aliases: Vec<&'static str> = Vec::new();
+    for tok in &tokens {
+        match tok.as_str() {
+            "speaker" | "mute" | "unmute" | "suara" | "volume" | "audio" => {
+                extra_aliases.extend(["audio", "mute", "unmute", "sound"]);
             }
+            "like" | "suka" | "hati" | "love" => {
+                extra_aliases.extend(["like", "unlike", "suka"]);
+            }
+            "comment" | "komentar" | "komen" => {
+                extra_aliases.extend(["comment", "komentar"]);
+            }
+            "share" | "bagikan" | "kirim" => {
+                extra_aliases.extend(["share", "send", "bagikan"]);
+            }
+            "save" | "simpan" | "bookmark" => {
+                extra_aliases.extend(["save", "bookmark", "simpan"]);
+            }
+            "search" | "cari" => {
+                extra_aliases.extend(["search", "cari"]);
+            }
+            "play" | "pause" | "putar" | "jeda" => {
+                extra_aliases.extend(["play", "pause"]);
+            }
+            _ => {}
         }
-        if let Some(hit) = ocr_items.first() {
-            log_line(&format!(
-                "OCR fallback matched '{}' for '{target}' at ({}, {})",
-                hit.name, hit.nx, hit.ny
-            ));
-            mouse_click(hit.nx, hit.ny, "left", double_click)?;
-            return Ok(format!(
-                "Klik eksak via OCR '{}' di ({}, {}).",
-                hit.name, hit.nx, hit.ny
-            ));
-        }
-        // Return visible OCR elements so Gemini doesn't have to guess coordinates blindly.
-        let hints = ocr_find_elements("")
-            .unwrap_or_default()
-            .into_iter()
-            .take(15)
-            .map(|e| format!("{}@({},{})", e.name, e.nx, e.ny))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(format!(
-            "Elemen '{target}' tidak ditemukan. Teks terlihat di layar: [{hints}]"
-        ));
     }
-    // Prefer exact match, then smallest bounding box (clicks the actual item/button, not a wrapper).
-    items.sort_by_key(|e| {
-        let name_lc = clean_query(&e.name);
-        let exact = if queries.iter().any(|q| name_lc == *q) { 0 } else { 1 };
-        (exact, e.area)
-    });
-    let found = &items[0];
-    log_line(&format!(
-        "UIA matched {n} for '{target}'; picked '{}' ({}) at ({}, {}) area={}",
-        found.name,
-        found.kind,
-        found.nx,
-        found.ny,
-        found.area,
-        n = items.len()
-    ));
+    // Build synonym token sets so matching ANY synonym counts as a full match.
+    let mut token_groups: Vec<Vec<String>> = vec![tokens.clone()];
+    for alias in extra_aliases {
+        let a = alias.to_owned();
+        if !tokens.iter().any(|t| t == &a) {
+            token_groups.push(vec![a]);
+        }
+    }
+
+    // Score ALL visible UIA elements jointly (exact + fuzzy + synonyms across all tokens).
+    let all_uia = collect_uia_elements("").unwrap_or_default();
+    let mut scored_uia: Vec<((usize, usize, usize), i64, UiaElement)> = all_uia
+        .iter()
+        .filter_map(|e| {
+            token_groups
+                .iter()
+                .filter_map(|grp| score_element_against_tokens(&e.name, &full_q, grp))
+                .min()
+                .map(|s| (s, e.area, e.clone()))
+        })
+        .collect();
+    scored_uia.sort_by_key(|(s, area, _)| (*s, *area));
+    if let Some((score, _, hit)) = scored_uia.into_iter().next() {
+        log_line(&format!(
+            "UIA scored {score:?} matched '{}' ({}) for '{target}' at ({}, {}) box=({},{})..({},{}) area={}",
+            hit.name, hit.kind, hit.nx, hit.ny, hit.nx1, hit.ny1, hit.nx2, hit.ny2, hit.area
+        ));
+        return Ok(hit);
+    }
+
+    // Fallback to Windows OCR with the same multi-token fuzzy scoring.
+    let all_ocr = ocr_find_elements("").unwrap_or_default();
+    let mut scored_ocr: Vec<((usize, usize, usize), i64, UiaElement)> = all_ocr
+        .iter()
+        .filter_map(|e| {
+            token_groups
+                .iter()
+                .filter_map(|grp| score_element_against_tokens(&e.name, &full_q, grp))
+                .min()
+                .map(|s| (s, e.area, e.clone()))
+        })
+        .collect();
+    scored_ocr.sort_by_key(|(s, area, _)| (*s, *area));
+    if let Some((score, _, hit)) = scored_ocr.into_iter().next() {
+        log_line(&format!(
+            "OCR scored {score:?} matched '{}' ({}) for '{target}' at ({}, {}) box=({},{})..({},{})",
+            hit.name, hit.kind, hit.nx, hit.ny, hit.nx1, hit.ny1, hit.nx2, hit.ny2
+        ));
+        return Ok(hit);
+    }
+
+    let uia_hints = all_uia
+        .into_iter()
+        .take(15)
+        .map(|e| format!("'{}'({})@({},{})", e.name, e.kind, e.nx, e.ny))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let ocr_hints = all_ocr
+        .into_iter()
+        .take(12)
+        .map(|e| format!("{}@({},{})", e.name, e.nx, e.ny))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Err(format!(
+        "Elemen '{target}' tidak ditemukan. Tombol UIA: [{uia_hints}] | Teks OCR: [{ocr_hints}]"
+    ))
+}
+
+fn list_tabs_json() -> Value {
+    let tabs: Vec<UiaElement> = collect_uia_elements("")
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| e.kind == "TabItem" && !e.name.trim().is_empty())
+        .collect();
+    let names: Vec<String> = tabs.iter().map(|t| t.name.clone()).collect();
+    log_line(&format!("list_tabs found {} tabs: {:?}", names.len(), names));
+    json!({
+        "ok": true,
+        "count": names.len(),
+        "tabs": names
+    })
+}
+
+fn close_tab(name: &str) -> Result<String, String> {
+    let target = name.trim();
+    if !target.is_empty() {
+        let _ = switch_tab(target)?;
+        std::thread::sleep(std::time::Duration::from_millis(120));
+    }
+    ensure_non_isle_focus();
+    key_combo("ctrl+w")?;
+    if target.is_empty() {
+        Ok("Menutup tab browser yang aktif (Ctrl+W).".into())
+    } else {
+        Ok(format!("Menutup tab '{target}' (Ctrl+W)."))
+    }
+}
+
+fn switch_tab(name: &str) -> Result<String, String> {
+    let q = name.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return Err("Nama tab tidak boleh kosong.".into());
+    }
+    match q.as_str() {
+        "next" | "berikutnya" | "kanan" => {
+            key_combo("ctrl+tab")?;
+            return Ok("Berpindah ke tab berikutnya.".into());
+        }
+        "prev" | "previous" | "sebelumnya" | "kiri" => {
+            key_combo("ctrl+shift+tab")?;
+            return Ok("Berpindah ke tab sebelumnya.".into());
+        }
+        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" => {
+            key_combo(&format!("ctrl+{q}"))?;
+            return Ok(format!("Berpindah ke tab nomor {q}."));
+        }
+        _ => {}
+    }
+    // Cari TabItem pada jendela browser aktif via Windows UIA.
+    let tabs: Vec<UiaElement> = collect_uia_elements(&q)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| e.kind == "TabItem" || e.kind == "Tab")
+        .collect();
+    if let Some(tab) = tabs.first() {
+        log_line(&format!(
+            "switch_tab matched TabItem '{}' at ({}, {})",
+            tab.name, tab.nx, tab.ny
+        ));
+        mouse_click(tab.nx, tab.ny, "left", false)?;
+        return Ok(format!("Berpindah ke tab '{}'.", tab.name));
+    }
+    // Fallback ke pencarian elemen standar (termasuk OCR di strip tab atas).
+    uia_click_element(name, false)
+}
+
+fn uia_click_element(target: &str, double_click: bool) -> Result<String, String> {
+    let found = find_best_element(target)?;
     mouse_click(found.nx, found.ny, "left", double_click)?;
     Ok(format!(
         "Klik eksak elemen '{}' ({}) di ({}, {}).",
